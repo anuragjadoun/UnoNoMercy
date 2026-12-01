@@ -3,6 +3,7 @@ import { ClientAction, GameState, LobbyPlayer, PublicRoomSummary, TransportKind 
 export interface PeerConnectionInfo {
   peerId: string;
   name: string;
+  avatarIndex: number;
   transport: TransportKind;
 }
 
@@ -14,6 +15,7 @@ export interface RoomClientCallbacks {
   onRoomClosed: (reason: string) => void;
   onPeerJoined: (peer: PeerConnectionInfo) => void;
   onPeerNameUpdated: (peerId: string, name: string) => void;
+  onPeerAvatarUpdated: (peerId: string, avatarIndex: number) => void;
   onPeerTransportUpdated: (peerId: string, transport: TransportKind) => void;
   onPeerLeft: (peerId: string) => void;
   onLobbySync: (players: LobbyPlayer[]) => void;
@@ -34,14 +36,64 @@ const RTC_CONFIG: RTCConfiguration = {
   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
 };
 
+const HOTSPOT_RTC_CONFIG: RTCConfiguration = {
+  iceServers: [],
+};
+
+function encodeCode(obj: unknown): string {
+  const json = JSON.stringify(obj);
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function decodeCode<T>(raw: string): T | null {
+  try {
+    const clean = raw.trim().replace(/\s+/g, '');
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return JSON.parse(new TextDecoder().decode(bytes)) as T;
+  } catch {
+    return null;
+  }
+}
+
+function waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 800): Promise<void> {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      pc.removeEventListener('icegatheringstatechange', onState);
+      resolve();
+    }, timeoutMs);
+
+    const onState = () => {
+      if (pc.iceGatheringState === 'complete') {
+        window.clearTimeout(timer);
+        pc.removeEventListener('icegatheringstatechange', onState);
+        resolve();
+      }
+    };
+    pc.addEventListener('icegatheringstatechange', onState);
+  });
+}
+
 export class WebRtcRoomClient {
   private ws: WebSocket | null = null;
   private callbacks: RoomClientCallbacks;
   private myPeerId = '';
   private isHost = false;
+  private isOfflineHotspot = false;
   private hostPeerId = '';
   private roomCode = '';
   private peers = new Map<string, PeerLink>();
+  private pendingHotspotHostPeer: { peerId: string; pc: RTCPeerConnection; dc: RTCDataChannel } | null = null;
+  private hotspotGuestLink: { pc: RTCPeerConnection; dc: RTCDataChannel | null } | null = null;
   private reconnectTimer: number | null = null;
   private closedManually = false;
 
@@ -87,6 +139,7 @@ export class WebRtcRoomClient {
 
       if (type === 'room_created') {
         this.isHost = true;
+        this.isOfflineHotspot = false;
         this.roomCode = String(msg.roomCode || '');
         this.myPeerId = String(msg.peerId || this.myPeerId);
         this.hostPeerId = this.myPeerId;
@@ -96,18 +149,18 @@ export class WebRtcRoomClient {
 
       if (type === 'room_joined') {
         this.isHost = false;
+        this.isOfflineHotspot = false;
         this.roomCode = String(msg.roomCode || '');
         this.myPeerId = String(msg.peerId || this.myPeerId);
         this.hostPeerId = String(msg.hostId || '');
         const hostName = String(msg.hostName || 'Host');
         this.callbacks.onRoomJoined(this.roomCode, this.myPeerId, this.hostPeerId, hostName);
-        // Guest initiates WebRTC offer to Host
         this.initiateWebRtcToPeer(this.hostPeerId);
         return;
       }
 
       if (type === 'join_error') {
-        this.callbacks.onJoinError(String(msg.message || 'Could not join room.'));
+        this.callbacks.onJoinError(String(msg.message || 'Could not join table.'));
         return;
       }
 
@@ -115,16 +168,16 @@ export class WebRtcRoomClient {
         this.cleanupAllPeers();
         this.roomCode = '';
         this.isHost = false;
-        this.callbacks.onRoomClosed(String(msg.reason || 'Room closed.'));
+        this.callbacks.onRoomClosed(String(msg.reason || 'Host closed the table.'));
         return;
       }
 
       if (type === 'peer_joined') {
         const peerId = String(msg.peerId || '');
         const name = String(msg.name || 'Player');
-        // Host registers peer; starts with relay-ready fallback until WebRTC DataChannel opens
+        const avatarIndex = Number.isFinite(Number(msg.avatarIndex)) ? Number(msg.avatarIndex) : 0;
         this.ensurePeerLink(peerId);
-        this.callbacks.onPeerJoined({ peerId, name, transport: 'relay' });
+        this.callbacks.onPeerJoined({ peerId, name, avatarIndex, transport: 'relay' });
         return;
       }
 
@@ -132,6 +185,13 @@ export class WebRtcRoomClient {
         const peerId = String(msg.peerId || '');
         const name = String(msg.name || 'Player');
         this.callbacks.onPeerNameUpdated(peerId, name);
+        return;
+      }
+
+      if (type === 'peer_avatar_updated') {
+        const peerId = String(msg.peerId || '');
+        const avatarIndex = Number.isFinite(Number(msg.avatarIndex)) ? Number(msg.avatarIndex) : 0;
+        this.callbacks.onPeerAvatarUpdated(peerId, avatarIndex);
         return;
       }
 
@@ -156,7 +216,7 @@ export class WebRtcRoomClient {
     ws.onclose = () => {
       this.callbacks.onConnectionStatus(false);
       if (!this.closedManually) {
-        this.reconnectTimer = window.setTimeout(() => this.connectWs(), 2000);
+        this.reconnectTimer = window.setTimeout(() => this.connectWs(), 2500);
       }
     };
   }
@@ -196,7 +256,6 @@ export class WebRtcRoomClient {
       }
     };
 
-    // Fallback timeout: if WebRTC ICE doesn't open within 2.5s, keep relay active
     link.fallbackTimer = window.setTimeout(() => {
       if (link.transport !== 'webrtc') {
         this.callbacks.onPeerTransportUpdated(targetPeerId, 'relay');
@@ -267,7 +326,7 @@ export class WebRtcRoomClient {
       try {
         await link.pc.addIceCandidate(new RTCIceCandidate(signal.candidate as RTCIceCandidateInit));
       } catch {
-        // Ignore late/invalid candidates
+        // Ignore late candidates
       }
     }
   }
@@ -283,8 +342,10 @@ export class WebRtcRoomClient {
     };
 
     dc.onclose = () => {
-      link.transport = 'relay';
-      this.callbacks.onPeerTransportUpdated(peerId, 'relay');
+      if (!this.isOfflineHotspot) {
+        link.transport = 'relay';
+        this.callbacks.onPeerTransportUpdated(peerId, 'relay');
+      }
     };
 
     dc.onmessage = (event) => {
@@ -294,6 +355,158 @@ export class WebRtcRoomClient {
       } catch {
         // Ignore malformed
       }
+    };
+  }
+
+  // --- OFFLINE HOTSPOT ZERO-INTERNET HANDSHAKE ---
+
+  public createHotspotRoom(): { roomCode: string; peerId: string } {
+    this.cleanupAllPeers();
+    this.isHost = true;
+    this.isOfflineHotspot = true;
+    const pin = String(1000 + Math.floor(Math.random() * 9000));
+    const peerId = 'hs_host_' + Math.random().toString(36).slice(2, 8);
+    this.roomCode = pin;
+    this.myPeerId = peerId;
+    this.hostPeerId = peerId;
+    return { roomCode: pin, peerId };
+  }
+
+  public async createHotspotInviteCode(hostName: string): Promise<string> {
+    if (typeof RTCPeerConnection === 'undefined') {
+      throw new Error('Direct device connection is unavailable in this browser.');
+    }
+    if (this.pendingHotspotHostPeer) {
+      try {
+        this.pendingHotspotHostPeer.dc.close();
+        this.pendingHotspotHostPeer.pc.close();
+      } catch {
+        // Ignore
+      }
+    }
+
+    const peerId = 'hs_' + Math.random().toString(36).slice(2, 9);
+    const pc = new RTCPeerConnection(HOTSPOT_RTC_CONFIG);
+    const dc = pc.createDataChannel('uno-game', { ordered: true });
+    this.pendingHotspotHostPeer = { peerId, pc, dc };
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await waitForIceGathering(pc, 900);
+
+    return encodeCode({
+      pin: this.roomCode,
+      hostId: this.myPeerId,
+      hostName,
+      peerId,
+      sdp: pc.localDescription,
+    });
+  }
+
+  public async acceptHotspotReplyCode(replyCode: string): Promise<void> {
+    if (!this.pendingHotspotHostPeer) {
+      throw new Error('Generate an invite code first.');
+    }
+
+    const parsed = decodeCode<{
+      name: string;
+      avatarIndex: number;
+      sdp: RTCSessionDescriptionInit;
+    }>(replyCode);
+    if (!parsed || !parsed.sdp) {
+      throw new Error('Invalid friend reply code.');
+    }
+
+    const { peerId, pc, dc } = this.pendingHotspotHostPeer;
+    this.pendingHotspotHostPeer = null;
+
+    const link: PeerLink = { pc, dc, transport: 'webrtc', fallbackTimer: null };
+    this.peers.set(peerId, link);
+
+    dc.onopen = () => {
+      this.callbacks.onPeerJoined({
+        peerId,
+        name: parsed.name || 'Friend',
+        avatarIndex: parsed.avatarIndex ?? 0,
+        transport: 'webrtc',
+      });
+    };
+    dc.onclose = () => {
+      this.cleanupPeer(peerId);
+      this.callbacks.onPeerLeft(peerId);
+    };
+    dc.onmessage = (event) => {
+      try {
+        this.handleDataMessage(JSON.parse(event.data));
+      } catch {
+        // Ignore malformed
+      }
+    };
+
+    await pc.setRemoteDescription(new RTCSessionDescription(parsed.sdp));
+  }
+
+  public async joinHotspotWithInviteCode(
+    inviteCode: string,
+    guestName: string,
+    guestAvatarIndex: number
+  ): Promise<{ replyCode: string; roomCode: string; peerId: string; hostId: string; hostName: string }> {
+    if (typeof RTCPeerConnection === 'undefined') {
+      throw new Error('Direct device connection is unavailable in this browser.');
+    }
+
+    const parsed = decodeCode<{
+      pin: string;
+      hostId: string;
+      hostName: string;
+      peerId: string;
+      sdp: RTCSessionDescriptionInit;
+    }>(inviteCode);
+
+    if (!parsed || !parsed.sdp || !parsed.pin) {
+      throw new Error('Invalid host invite code.');
+    }
+
+    this.cleanupAllPeers();
+    this.isHost = false;
+    this.isOfflineHotspot = true;
+    this.roomCode = parsed.pin;
+    this.myPeerId = parsed.peerId;
+    this.hostPeerId = parsed.hostId;
+
+    const pc = new RTCPeerConnection(HOTSPOT_RTC_CONFIG);
+    this.hotspotGuestLink = { pc, dc: null };
+
+    const link: PeerLink = { pc, dc: null, transport: 'webrtc', fallbackTimer: null };
+    this.peers.set(this.hostPeerId, link);
+
+    pc.ondatachannel = (event) => {
+      const dc = event.channel;
+      link.dc = dc;
+      if (this.hotspotGuestLink) this.hotspotGuestLink.dc = dc;
+      this.attachDataChannelHandlers(this.hostPeerId, dc, link);
+      dc.onopen = () => {
+        this.callbacks.onRoomJoined(this.roomCode, this.myPeerId, this.hostPeerId, parsed.hostName);
+      };
+    };
+
+    await pc.setRemoteDescription(new RTCSessionDescription(parsed.sdp));
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await waitForIceGathering(pc, 900);
+
+    const replyCode = encodeCode({
+      name: guestName,
+      avatarIndex: guestAvatarIndex,
+      sdp: pc.localDescription,
+    });
+
+    return {
+      replyCode,
+      roomCode: parsed.pin,
+      peerId: parsed.peerId,
+      hostId: parsed.hostId,
+      hostName: parsed.hostName,
     };
   }
 
@@ -307,6 +520,10 @@ export class WebRtcRoomClient {
       this.callbacks.onClientAction(payload.action as ClientAction);
     } else if (kind === 'ACTION_ERROR' && payload.message) {
       this.callbacks.onActionError(String(payload.message));
+    } else if (kind === 'HOTSPOT_NAME' && payload.peerId && payload.name) {
+      this.callbacks.onPeerNameUpdated(String(payload.peerId), String(payload.name));
+    } else if (kind === 'HOTSPOT_AVATAR' && payload.peerId && payload.avatarIndex !== undefined) {
+      this.callbacks.onPeerAvatarUpdated(String(payload.peerId), Number(payload.avatarIndex));
     }
   }
 
@@ -314,7 +531,7 @@ export class WebRtcRoomClient {
     const link = this.peers.get(peerId);
     if (link && link.dc && link.dc.readyState === 'open') {
       link.dc.send(JSON.stringify(payload));
-    } else {
+    } else if (!this.isOfflineHotspot) {
       this.sendWs({
         type: 'relay',
         targetPeerId: peerId,
@@ -331,25 +548,49 @@ export class WebRtcRoomClient {
     this.sendWs({ type: 'create_room', name });
   }
 
-  public joinRoom(roomCode: string, name: string) {
-    this.sendWs({ type: 'join_room', roomCode, name });
+  public joinRoom(roomCode: string, name: string, avatarIndex: number) {
+    this.sendWs({ type: 'join_room', roomCode, name, avatarIndex });
   }
 
   public setRoomInGame(inGame: boolean) {
-    if (this.isHost) {
+    if (this.isHost && !this.isOfflineHotspot) {
       this.sendWs({ type: 'set_room_in_game', inGame });
     }
   }
 
   public leaveRoom() {
     this.cleanupAllPeers();
+    const wasHotspot = this.isOfflineHotspot;
     this.roomCode = '';
     this.isHost = false;
-    this.sendWs({ type: 'leave_room' });
+    this.isOfflineHotspot = false;
+    if (!wasHotspot) {
+      this.sendWs({ type: 'leave_room' });
+    }
   }
 
   public updateName(name: string) {
+    if (this.isOfflineHotspot) {
+      if (!this.isHost && this.hostPeerId) {
+        this.sendToPeer(this.hostPeerId, { kind: 'HOTSPOT_NAME', peerId: this.myPeerId, name });
+      }
+      return;
+    }
     this.sendWs({ type: 'update_name', name });
+  }
+
+  public updateAvatar(avatarIndex: number) {
+    if (this.isOfflineHotspot) {
+      if (!this.isHost && this.hostPeerId) {
+        this.sendToPeer(this.hostPeerId, {
+          kind: 'HOTSPOT_AVATAR',
+          peerId: this.myPeerId,
+          avatarIndex,
+        });
+      }
+      return;
+    }
+    this.sendWs({ type: 'update_avatar', avatarIndex });
   }
 
   public broadcastLobby(players: LobbyPlayer[]) {
@@ -392,6 +633,24 @@ export class WebRtcRoomClient {
   }
 
   private cleanupAllPeers() {
+    if (this.pendingHotspotHostPeer) {
+      try {
+        this.pendingHotspotHostPeer.dc.close();
+        this.pendingHotspotHostPeer.pc.close();
+      } catch {
+        // Ignore
+      }
+      this.pendingHotspotHostPeer = null;
+    }
+    if (this.hotspotGuestLink) {
+      try {
+        this.hotspotGuestLink.dc?.close();
+        this.hotspotGuestLink.pc.close();
+      } catch {
+        // Ignore
+      }
+      this.hotspotGuestLink = null;
+    }
     for (const id of Array.from(this.peers.keys())) {
       this.cleanupPeer(id);
     }

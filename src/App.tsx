@@ -19,11 +19,11 @@ import {
   createInitialGameState,
 } from './engine/unoEngine';
 import { WebRtcRoomClient } from './net/webrtcRoom';
-import { LobbyScreen } from './components/LobbyScreen';
+import { ConnectionMode, LobbyScreen } from './components/LobbyScreen';
 import { GameTable } from './components/GameTable';
 import { UpdateBanner } from './components/UpdateBanner';
 import { SplashScreen } from './components/SplashScreen';
-import { pickUniqueAvatarIndex } from './components/PlayerAvatar';
+import { ANIMAL_MASCOTS, pickUniqueAvatarIndex } from './components/PlayerAvatar';
 import { useAppInstallAndUpdate } from './hooks/useAppInstallAndUpdate';
 import { soundFx } from './audio/soundFx';
 
@@ -38,9 +38,22 @@ export default function App() {
     return saved || `Player ${Math.floor(10 + Math.random() * 89)}`;
   });
 
+  const [avatarIndex, setAvatarIndex] = useState<number>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem('uno_avatar_index');
+      const parsed = saved !== null ? Number(saved) : NaN;
+      if (Number.isInteger(parsed) && parsed >= 0 && parsed < ANIMAL_MASCOTS.length) {
+        return parsed;
+      }
+    }
+    return Math.floor(Math.random() * ANIMAL_MASCOTS.length);
+  });
+
+  const [connectionMode, setConnectionMode] = useState<ConnectionMode>('quick_pin');
   const [wsConnected, setWsConnected] = useState(false);
   const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
   const [roomCode, setRoomCode] = useState<string | null>(null);
+  const [isHotspotRoom, setIsHotspotRoom] = useState(false);
   const [myId, setMyId] = useState<string>('');
   const [isHost, setIsHost] = useState(false);
   const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>([]);
@@ -53,6 +66,8 @@ export default function App() {
   const gameStateRef = useRef<GameState | null>(null);
   const lobbyPlayersRef = useRef<LobbyPlayer[]>([]);
   const isHostRef = useRef(false);
+  const myIdRef = useRef('');
+  const avatarIndexRef = useRef(avatarIndex);
   const lastAlertIdRef = useRef<number>(0);
 
   // 4-second startup animation timer
@@ -75,6 +90,14 @@ export default function App() {
     isHostRef.current = isHost;
   }, [isHost]);
 
+  useEffect(() => {
+    myIdRef.current = myId;
+  }, [myId]);
+
+  useEffect(() => {
+    avatarIndexRef.current = avatarIndex;
+  }, [avatarIndex]);
+
   const handleChangeName = (name: string) => {
     setPlayerName(name);
     try {
@@ -88,6 +111,31 @@ export default function App() {
       if (isHost) {
         setLobbyPlayers((prev) => {
           const updated = prev.map((p) => (p.id === myId ? { ...p, name: clean } : p));
+          clientRef.current?.broadcastLobby(updated);
+          return updated;
+        });
+      }
+    }
+  };
+
+  const handleChangeAvatar = (index: number) => {
+    let resolved = index;
+    if (roomCode && !gameState && isHost) {
+      const others = lobbyPlayers.filter((p) => p.id !== myId).map((p) => p.avatarIndex);
+      resolved = pickUniqueAvatarIndex(others, index);
+    }
+    setAvatarIndex(resolved);
+    avatarIndexRef.current = resolved;
+    try {
+      window.localStorage.setItem('uno_avatar_index', String(resolved));
+    } catch {
+      // Ignore storage failures
+    }
+    if (roomCode && !gameState) {
+      clientRef.current?.updateAvatar(resolved);
+      if (isHost) {
+        setLobbyPlayers((prev) => {
+          const updated = prev.map((p) => (p.id === myId ? { ...p, avatarIndex: resolved } : p));
           clientRef.current?.broadcastLobby(updated);
           return updated;
         });
@@ -178,13 +226,15 @@ export default function App() {
       onRoomCreated: (code, peerId) => {
         setJoinError(null);
         setRoomCode(code);
+        setIsHotspotRoom(false);
         setMyId(peerId);
+        myIdRef.current = peerId;
         setIsHost(true);
         setGameState(null);
         const hostPlayer: LobbyPlayer = {
           id: peerId,
           name: (window.localStorage.getItem('uno_player_name') || 'Host').trim() || 'Host',
-          avatarIndex: 0,
+          avatarIndex: avatarIndexRef.current,
           isHost: true,
           isBot: false,
           transport: 'host',
@@ -195,25 +245,30 @@ export default function App() {
         setJoinError(null);
         setRoomCode(code);
         setMyId(peerId);
+        myIdRef.current = peerId;
         setIsHost(false);
         setGameState(null);
-        setLobbyPlayers([
-          { id: hostId, name: hostName, avatarIndex: 0, isHost: true, isBot: false, transport: 'host' },
-          {
-            id: peerId,
-            name: (window.localStorage.getItem('uno_player_name') || 'Player').trim() || 'Player',
-            avatarIndex: 1,
-            isHost: false,
-            isBot: false,
-            transport: 'relay',
-          },
-        ]);
+        setLobbyPlayers((prev) => {
+          if (prev.some((p) => p.id === peerId)) return prev;
+          return [
+            { id: hostId, name: hostName, avatarIndex: 0, isHost: true, isBot: false, transport: 'host' },
+            {
+              id: peerId,
+              name: (window.localStorage.getItem('uno_player_name') || 'Player').trim() || 'Player',
+              avatarIndex: avatarIndexRef.current,
+              isHost: false,
+              isBot: false,
+              transport: 'relay',
+            },
+          ];
+        });
       },
       onJoinError: (message) => {
         setJoinError(message);
       },
       onRoomClosed: (reason) => {
         setRoomCode(null);
+        setIsHotspotRoom(false);
         setIsHost(false);
         setGameState(null);
         setLobbyPlayers([]);
@@ -222,13 +277,16 @@ export default function App() {
       onPeerJoined: (peer) => {
         setLobbyPlayers((prev) => {
           if (prev.some((p) => p.id === peer.peerId)) return prev;
-          const avatarIndex = pickUniqueAvatarIndex(prev.map((p) => p.avatarIndex));
+          const assignedAvatar = pickUniqueAvatarIndex(
+            prev.map((p) => p.avatarIndex),
+            peer.avatarIndex
+          );
           const updated: LobbyPlayer[] = [
             ...prev,
             {
               id: peer.peerId,
               name: peer.name,
-              avatarIndex,
+              avatarIndex: assignedAvatar,
               isHost: false,
               isBot: false,
               transport: peer.transport,
@@ -241,6 +299,17 @@ export default function App() {
       onPeerNameUpdated: (peerId, name) => {
         setLobbyPlayers((prev) => {
           const updated = prev.map((p) => (p.id === peerId ? { ...p, name } : p));
+          clientRef.current?.broadcastLobby(updated);
+          return updated;
+        });
+      },
+      onPeerAvatarUpdated: (peerId, nextAvatarIndex) => {
+        setLobbyPlayers((prev) => {
+          const otherAvatars = prev.filter((p) => p.id !== peerId).map((p) => p.avatarIndex);
+          const assigned = pickUniqueAvatarIndex(otherAvatars, nextAvatarIndex);
+          const updated = prev.map((p) =>
+            p.id === peerId ? { ...p, avatarIndex: assigned } : p
+          );
           clientRef.current?.broadcastLobby(updated);
           return updated;
         });
@@ -269,6 +338,11 @@ export default function App() {
       },
       onLobbySync: (players) => {
         setLobbyPlayers(players);
+        const me = players.find((p) => p.id === myIdRef.current);
+        if (me) {
+          setAvatarIndex(me.avatarIndex);
+          avatarIndexRef.current = me.avatarIndex;
+        }
       },
       onStateSync: (state) => {
         setGameState(state);
@@ -409,19 +483,65 @@ export default function App() {
   const handleCreateRoom = () => {
     const cleanName = playerName.trim() || 'Host';
     handleChangeName(cleanName);
+    setJoinError(null);
+    if (connectionMode === 'offline_hotspot') {
+      const created = clientRef.current?.createHotspotRoom();
+      if (!created) return;
+      setRoomCode(created.roomCode);
+      setMyId(created.peerId);
+      myIdRef.current = created.peerId;
+      setIsHost(true);
+      setIsHotspotRoom(true);
+      setGameState(null);
+      setLobbyPlayers([
+        {
+          id: created.peerId,
+          name: cleanName,
+          avatarIndex,
+          isHost: true,
+          isBot: false,
+          transport: 'webrtc',
+        },
+      ]);
+      return;
+    }
+    setIsHotspotRoom(false);
     clientRef.current?.createRoom(cleanName);
   };
 
-  const handleJoinRoom = (code: string) => {
+  const handleJoinRoom = (pin: string) => {
     const cleanName = playerName.trim() || 'Player';
     handleChangeName(cleanName);
     setJoinError(null);
-    clientRef.current?.joinRoom(code, cleanName);
+    setIsHotspotRoom(false);
+    clientRef.current?.joinRoom(pin, cleanName, avatarIndex);
+  };
+
+  const handleCreateHotspotInvite = async (): Promise<string> => {
+    if (!clientRef.current) throw new Error('Connection is not ready yet.');
+    const cleanName = playerName.trim() || 'Host';
+    return clientRef.current.createHotspotInviteCode(cleanName);
+  };
+
+  const handleAcceptHotspotReply = async (replyCode: string): Promise<void> => {
+    if (!clientRef.current) throw new Error('Connection is not ready yet.');
+    await clientRef.current.acceptHotspotReplyCode(replyCode);
+  };
+
+  const handleJoinHotspotInvite = async (inviteCode: string): Promise<string> => {
+    if (!clientRef.current) throw new Error('Connection is not ready yet.');
+    const cleanName = playerName.trim() || 'Player';
+    handleChangeName(cleanName);
+    setJoinError(null);
+    setIsHotspotRoom(true);
+    const res = await clientRef.current.joinHotspotWithInviteCode(inviteCode, cleanName, avatarIndex);
+    return res.replyCode;
   };
 
   const handleLeaveRoom = () => {
     clientRef.current?.leaveRoom();
     setRoomCode(null);
+    setIsHotspotRoom(false);
     setIsHost(false);
     setGameState(null);
     setLobbyPlayers([]);
@@ -522,8 +642,13 @@ export default function App() {
       <UpdateBanner visible={updateAvailable} onUpdate={applyUpdate} />
       <LobbyScreen
         playerName={playerName}
+        avatarIndex={avatarIndex}
         onChangeName={handleChangeName}
+        onChangeAvatar={handleChangeAvatar}
+        connectionMode={connectionMode}
+        onChangeConnectionMode={setConnectionMode}
         roomCode={roomCode}
+        isHotspotRoom={isHotspotRoom}
         isHost={isHost}
         lobbyPlayers={lobbyPlayers}
         publicRooms={publicRooms}
@@ -533,6 +658,9 @@ export default function App() {
         onInstallApp={triggerInstall}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
+        onCreateHotspotInvite={handleCreateHotspotInvite}
+        onAcceptHotspotReply={handleAcceptHotspotReply}
+        onJoinHotspotInvite={handleJoinHotspotInvite}
         onRefreshRooms={() => clientRef.current?.refreshRooms()}
         onLeaveRoom={handleLeaveRoom}
         onAddBot={handleAddBot}

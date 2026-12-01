@@ -30,12 +30,11 @@ const clients = new Map<string, ClientMeta>();
 const rooms = new Map<string, RoomRecord>();
 
 function generateCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 5; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const pin = String(1000 + Math.floor(Math.random() * 9000));
+    if (!rooms.has(pin)) return pin;
   }
-  return rooms.has(code) ? generateCode() : code;
+  return String(1000 + Math.floor(Math.random() * 9000));
 }
 
 function generatePeerId(): string {
@@ -177,10 +176,11 @@ async function startServer() {
         removePeerFromRoom(peerId);
         const code = String(msg.roomCode || '').trim().toUpperCase();
         const name = String(msg.name || 'Player').trim().slice(0, 20) || 'Player';
+        const avatarIndex = Number.isFinite(Number(msg.avatarIndex)) ? Number(msg.avatarIndex) : 0;
         const room = rooms.get(code);
 
         if (!room) {
-          sendJson(ws, { type: 'join_error', message: `Room "${code}" not found.` });
+          sendJson(ws, { type: 'join_error', message: `Table PIN "${code}" not found.` });
           return;
         }
         if (room.inGame) {
@@ -211,6 +211,7 @@ async function startServer() {
             type: 'peer_joined',
             peerId,
             name,
+            avatarIndex,
           });
         }
         broadcastRoomList();
@@ -246,6 +247,24 @@ async function startServer() {
                   name,
                 });
               }
+            }
+          }
+        }
+        return;
+      }
+
+      if (type === 'update_avatar') {
+        const avatarIndex = Number.isFinite(Number(msg.avatarIndex)) ? Number(msg.avatarIndex) : 0;
+        if (meta.roomCode && !meta.isHost) {
+          const room = rooms.get(meta.roomCode);
+          if (room) {
+            const host = clients.get(room.hostPeerId);
+            if (host) {
+              sendJson(host.ws, {
+                type: 'peer_avatar_updated',
+                peerId,
+                avatarIndex,
+              });
             }
           }
         }
