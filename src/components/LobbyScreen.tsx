@@ -33,7 +33,11 @@ interface LobbyScreenProps {
   isHost: boolean;
   lobbyPlayers: LobbyPlayer[];
   connected: boolean;
+  isJoining: boolean;
   joinError: string | null;
+  savedSession: { roomCode: string } | null;
+  onRejoinSession: () => void;
+  onClearSavedSession: () => void;
   isStandalone: boolean;
   onInstallApp: () => Promise<InstallOutcome>;
   onCreateRoom: () => void;
@@ -59,7 +63,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   isHost,
   lobbyPlayers,
   connected,
+  isJoining,
   joinError,
+  savedSession,
+  onRejoinSession,
+  onClearSavedSession,
   isStandalone,
   onInstallApp,
   onCreateRoom,
@@ -265,6 +273,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     </section>
   );
 
+  const hasValidName = playerName.trim().length > 0;
+
   // --- ROOM WAITING LOBBY VIEW ---
   if (roomCode) {
     return (
@@ -279,7 +289,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#151A24] border border-white/[0.1] text-xs font-semibold text-slate-200 hover:border-white/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            Leave Room
+            Leave Table
           </button>
         </header>
 
@@ -291,7 +301,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-[#F59E0B]">
-                    {isHotspotRoom ? 'Mobile Hotspot Room' : 'Room PIN'}
+                    {isHotspotRoom ? 'Mobile Hotspot Table' : 'Room PIN'}
                   </p>
                   <div className="flex flex-wrap items-center gap-2 mt-1">
                     <span className="font-mono font-bold text-3xl sm:text-4xl tracking-widest text-white tabular-nums">
@@ -307,7 +317,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
-                      {copiedPin ? 'PIN Copied' : 'Copy PIN'}
+                      {copiedPin ? 'Copied!' : 'Copy PIN'}
                     </button>
                     {!isHotspotRoom && (
                       <button
@@ -320,7 +330,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         ) : (
                           <Share className="w-3.5 h-3.5" />
                         )}
-                        {copiedInvite ? 'Link Copied' : 'Invite Link'}
+                        {copiedInvite ? 'Copied!' : 'Invite Link'}
                       </button>
                     )}
                   </div>
@@ -408,15 +418,20 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       <PlayerAvatar avatarIndex={p.avatarIndex} size="sm" />
                       <span className="font-semibold text-sm text-white truncate">{p.name}</span>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0 text-xs text-slate-400">
-                      <span>{p.isHost ? 'Host' : p.isBot ? 'Bot' : 'Joined'}</span>
+                    <div className="flex items-center gap-2 shrink-0 text-xs">
+                      {p.isHost ? (
+                        <span className="font-mono font-bold text-[11px] text-[#F59E0B]">HOST</span>
+                      ) : (
+                        <span className="text-slate-400">{p.isBot ? 'Bot' : 'Joined'}</span>
+                      )}
                       {isHost && p.isBot && (
                         <button
                           type="button"
                           onClick={() => onRemoveBot(p.id)}
-                          className="px-2 py-1 rounded bg-[#151A24] border border-white/10 hover:text-red-300 text-slate-300 transition-colors cursor-pointer"
+                          aria-label={`Remove ${p.name}`}
+                          className="w-7 h-7 rounded-lg bg-[#151A24] border border-white/10 hover:text-red-300 text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
                         >
-                          Remove
+                          <X className="w-3.5 h-3.5" />
                         </button>
                       )}
                     </div>
@@ -433,7 +448,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#0B0E14] hover:border-white/25 border border-white/[0.12] text-sm font-semibold text-slate-100 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Bot className="w-4 h-4" />
-                    Add Bot
+                    + Add Bot
                   </button>
                   <button
                     type="button"
@@ -442,12 +457,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     className="flex-1 min-w-[160px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#E52521] hover:bg-[#f0322e] active:scale-[0.98] text-white font-display font-bold text-base disabled:opacity-45 disabled:cursor-not-allowed transition-all cursor-pointer whitespace-nowrap"
                   >
                     <Play className="w-4 h-4 fill-current" />
-                    Start Match ({lobbyPlayers.length} Players)
+                    Start Match
                   </button>
                 </div>
               ) : (
                 <div className="px-4 py-3 rounded-xl bg-[#0B0E14] border border-white/[0.08] text-sm text-slate-300 text-center">
-                  Connected to room {roomCode}. Waiting for host to deal cards...
+                  Waiting for host to start the match...
                 </div>
               )}
             </section>
@@ -491,6 +506,33 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
       <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         <div className="lg:col-span-7 space-y-4 min-w-0">
+          {/* Session Recovery Banner */}
+          {savedSession && (
+            <section className="bg-[#151A24] border border-[#F59E0B]/40 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs sm:text-sm font-semibold text-white">
+                Previous table found <span className="text-white/40" aria-hidden="true">·</span>{' '}
+                <span className="font-mono text-[#F59E0B]">PIN {savedSession.roomCode}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onRejoinSession}
+                  disabled={isJoining}
+                  className="px-3.5 py-2 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] text-[#0B0E14] font-display font-bold text-xs cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  {isJoining ? 'Connecting...' : 'Rejoin'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onClearSavedSession}
+                  className="px-3 py-2 rounded-xl bg-[#0B0E14] border border-white/[0.12] hover:border-white/25 text-slate-300 font-semibold text-xs cursor-pointer whitespace-nowrap"
+                >
+                  Clear
+                </button>
+              </div>
+            </section>
+          )}
+
           {/* Install App Card (auto-hides in standalone mode) */}
           {!isStandalone && (
             <section className="bg-[#151A24] border border-white/[0.08] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
@@ -556,7 +598,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <button
                   type="button"
                   onClick={onCreateRoom}
-                  disabled={!connected}
+                  disabled={!hasValidName}
                   className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#E52521] hover:bg-[#f0322e] active:scale-[0.98] text-white font-display font-extrabold text-base disabled:opacity-45 transition-all cursor-pointer"
                 >
                   <Plus className="w-5 h-5" />
@@ -573,7 +615,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   <form
                     onSubmit={(e) => {
                       e.preventDefault();
-                      if (joinPinInput.trim().length === 4) {
+                      if (joinPinInput.trim().length === 4 && hasValidName && !isJoining) {
                         onJoinRoom(joinPinInput.trim());
                       }
                     }}
@@ -592,11 +634,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     />
                     <button
                       type="submit"
-                      disabled={!connected || joinPinInput.trim().length !== 4}
-                      className="shrink-0 min-h-[48px] inline-flex items-center justify-center gap-1.5 px-5 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] active:scale-[0.98] text-[#0B0E14] font-display font-extrabold text-sm disabled:opacity-45 transition-all cursor-pointer whitespace-nowrap"
+                      disabled={!hasValidName || isJoining || joinPinInput.trim().length !== 4}
+                      className="shrink-0 min-h-[48px] inline-flex items-center justify-center gap-1.5 px-4 sm:px-5 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] active:scale-[0.98] text-[#0B0E14] font-display font-extrabold text-xs sm:text-sm disabled:opacity-45 transition-all cursor-pointer whitespace-nowrap"
                     >
-                      Join
-                      <ArrowRight className="w-4 h-4" />
+                      {isJoining ? (
+                        <span>Connecting to table...</span>
+                      ) : (
+                        <>
+                          <span>Join</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </>
+                      )}
                     </button>
                   </form>
                 </div>
@@ -606,7 +654,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <button
                   type="button"
                   onClick={onCreateRoom}
-                  className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] active:scale-[0.98] text-[#0B0E14] font-display font-extrabold text-base transition-all cursor-pointer"
+                  disabled={!hasValidName}
+                  className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] active:scale-[0.98] text-[#0B0E14] font-display font-extrabold text-base disabled:opacity-45 transition-all cursor-pointer"
                 >
                   <Plus className="w-5 h-5" />
                   Create Room (Host)
@@ -632,7 +681,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       />
                       <button
                         type="submit"
-                        disabled={hotspotBusy || !hotspotInviteIn.trim()}
+                        disabled={!hasValidName || hotspotBusy || !hotspotInviteIn.trim()}
                         className="shrink-0 min-h-[44px] inline-flex items-center justify-center gap-1.5 px-5 py-3 rounded-xl bg-[#E52521] hover:bg-[#f0322e] active:scale-[0.98] text-white font-display font-extrabold text-sm disabled:opacity-45 transition-all cursor-pointer whitespace-nowrap"
                       >
                         Join

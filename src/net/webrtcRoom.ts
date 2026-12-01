@@ -14,6 +14,7 @@ export interface RoomClientCallbacks {
   onJoinError: (message: string) => void;
   onRoomClosed: (reason: string) => void;
   onPeerJoined: (peer: PeerConnectionInfo) => void;
+  onPeerRejoined?: (peer: PeerConnectionInfo & { previousPeerId: string }) => void;
   onPeerNameUpdated: (peerId: string, name: string) => void;
   onPeerAvatarUpdated: (peerId: string, avatarIndex: number) => void;
   onPeerTransportUpdated: (peerId: string, transport: TransportKind) => void;
@@ -33,7 +34,10 @@ interface PeerLink {
 }
 
 const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ],
 };
 
 const HOTSPOT_RTC_CONFIG: RTCConfiguration = {
@@ -95,6 +99,7 @@ export class WebRtcRoomClient {
   private pendingHotspotHostPeer: { peerId: string; pc: RTCPeerConnection; dc: RTCDataChannel } | null = null;
   private hotspotGuestLink: { pc: RTCPeerConnection; dc: RTCDataChannel | null } | null = null;
   private reconnectTimer: number | null = null;
+  private pendingWsQueue: unknown[] = [];
   private closedManually = false;
 
   constructor(callbacks: RoomClientCallbacks) {
@@ -109,12 +114,21 @@ export class WebRtcRoomClient {
 
   private connectWs() {
     if (this.closedManually) return;
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
     const ws = new WebSocket(this.getWsUrl());
     this.ws = ws;
 
     ws.onopen = () => {
       this.callbacks.onConnectionStatus(true);
       this.sendWs({ type: 'list_rooms' });
+      while (this.pendingWsQueue.length > 0) {
+        const queued = this.pendingWsQueue.shift();
+        if (queued !== undefined && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify(queued));
+        }
+      }
     };
 
     ws.onmessage = async (event) => {
@@ -181,6 +195,26 @@ export class WebRtcRoomClient {
         return;
       }
 
+      if (type === 'peer_rejoined') {
+        const peerId = String(msg.peerId || '');
+        const previousPeerId = String(msg.previousPeerId || '');
+        const name = String(msg.name || 'Player');
+        const avatarIndex = Number.isFinite(Number(msg.avatarIndex)) ? Number(msg.avatarIndex) : 0;
+        this.ensurePeerLink(peerId);
+        if (this.callbacks.onPeerRejoined) {
+          this.callbacks.onPeerRejoined({
+            peerId,
+            previousPeerId,
+            name,
+            avatarIndex,
+            transport: 'relay',
+          });
+        } else {
+          this.callbacks.onPeerJoined({ peerId, name, avatarIndex, transport: 'relay' });
+        }
+        return;
+      }
+
       if (type === 'peer_name_updated') {
         const peerId = String(msg.peerId || '');
         const name = String(msg.name || 'Player');
@@ -216,7 +250,7 @@ export class WebRtcRoomClient {
     ws.onclose = () => {
       this.callbacks.onConnectionStatus(false);
       if (!this.closedManually) {
-        this.reconnectTimer = window.setTimeout(() => this.connectWs(), 2500);
+        this.reconnectTimer = window.setTimeout(() => this.connectWs(), 1500);
       }
     };
   }
@@ -224,6 +258,13 @@ export class WebRtcRoomClient {
   private sendWs(data: unknown) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(data));
+      return;
+    }
+    if (!this.closedManually) {
+      this.pendingWsQueue.push(data);
+      if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+        this.connectWs();
+      }
     }
   }
 
@@ -514,7 +555,7 @@ export class WebRtcRoomClient {
     const kind = String(payload.kind || '');
     if (kind === 'LOBBY_SYNC' && payload.players) {
       this.callbacks.onLobbySync(payload.players as LobbyPlayer[]);
-    } else if (kind === 'STATE_SYNC' && payload.state) {
+    } else if ((kind === 'STATE_SYNC' || kind === 'GAME_START') && payload.state) {
       this.callbacks.onStateSync(payload.state as GameState);
     } else if (kind === 'CLIENT_ACTION' && payload.action) {
       this.callbacks.onClientAction(payload.action as ClientAction);
@@ -544,12 +585,28 @@ export class WebRtcRoomClient {
     this.sendWs({ type: 'list_rooms' });
   }
 
-  public createRoom(name: string) {
-    this.sendWs({ type: 'create_room', name });
+  public createRoom(name: string, preferredPin?: string, inGame = false) {
+    this.isHost = true;
+    this.isOfflineHotspot = false;
+    if (preferredPin) this.roomCode = preferredPin;
+    this.sendWs({ type: 'create_room', name, preferredPin, inGame });
   }
 
-  public joinRoom(roomCode: string, name: string, avatarIndex: number) {
-    this.sendWs({ type: 'join_room', roomCode, name, avatarIndex });
+  public joinRoom(
+    roomCode: string,
+    name: string,
+    avatarIndex: number,
+    rejoin = false,
+    previousPeerId = ''
+  ) {
+    this.sendWs({
+      type: 'join_room',
+      roomCode,
+      name,
+      avatarIndex,
+      rejoin,
+      previousPeerId,
+    });
   }
 
   public setRoomInGame(inGame: boolean) {
@@ -596,6 +653,14 @@ export class WebRtcRoomClient {
   public broadcastLobby(players: LobbyPlayer[]) {
     if (!this.isHost) return;
     const payload = { kind: 'LOBBY_SYNC', players };
+    for (const peerId of this.peers.keys()) {
+      this.sendToPeer(peerId, payload);
+    }
+  }
+
+  public broadcastGameStart(state: GameState) {
+    if (!this.isHost) return;
+    const payload = { kind: 'GAME_START', state };
     for (const peerId of this.peers.keys()) {
       this.sendToPeer(peerId, payload);
     }

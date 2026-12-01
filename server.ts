@@ -154,7 +154,9 @@ async function startServer() {
       if (type === 'create_room') {
         removePeerFromRoom(peerId);
         const name = String(msg.name || 'Host').trim().slice(0, 20) || 'Host';
-        const code = generateCode();
+        const requestedPin = String(msg.preferredPin || '').trim();
+        const isValidPin = /^\d{4}$/.test(requestedPin) && Number(requestedPin) >= 1000;
+        const code = isValidPin && !rooms.has(requestedPin) ? requestedPin : generateCode();
         meta.name = name;
         meta.roomCode = code;
         meta.isHost = true;
@@ -163,7 +165,7 @@ async function startServer() {
           code,
           hostPeerId: peerId,
           hostName: name,
-          inGame: false,
+          inGame: Boolean(msg.inGame),
           peers: new Set([peerId]),
         });
 
@@ -177,17 +179,22 @@ async function startServer() {
         const code = String(msg.roomCode || '').trim().toUpperCase();
         const name = String(msg.name || 'Player').trim().slice(0, 20) || 'Player';
         const avatarIndex = Number.isFinite(Number(msg.avatarIndex)) ? Number(msg.avatarIndex) : 0;
+        const isRejoin = Boolean(msg.rejoin);
+        const previousPeerId = String(msg.previousPeerId || '');
         const room = rooms.get(code);
 
         if (!room) {
-          sendJson(ws, { type: 'join_error', message: `Table PIN "${code}" not found.` });
+          sendJson(ws, {
+            type: 'join_error',
+            message: 'Table not found. Check the 4-digit PIN and try again.',
+          });
           return;
         }
-        if (room.inGame) {
+        if (room.inGame && !isRejoin) {
           sendJson(ws, { type: 'join_error', message: 'Game already in progress.' });
           return;
         }
-        if (room.peers.size >= 8) {
+        if (room.peers.size >= 8 && !isRejoin) {
           sendJson(ws, { type: 'join_error', message: 'Room is full (max 8 players).' });
           return;
         }
@@ -208,8 +215,9 @@ async function startServer() {
         const host = clients.get(room.hostPeerId);
         if (host) {
           sendJson(host.ws, {
-            type: 'peer_joined',
+            type: isRejoin ? 'peer_rejoined' : 'peer_joined',
             peerId,
+            previousPeerId,
             name,
             avatarIndex,
           });
