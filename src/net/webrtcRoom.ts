@@ -1,4 +1,4 @@
-import { ClientAction, GameState, PublicRoomSummary, TransportKind } from '../types/uno';
+import { ClientAction, GameState, LobbyPlayer, PublicRoomSummary, TransportKind } from '../types/uno';
 
 export interface PeerConnectionInfo {
   peerId: string;
@@ -13,8 +13,10 @@ export interface RoomClientCallbacks {
   onJoinError: (message: string) => void;
   onRoomClosed: (reason: string) => void;
   onPeerJoined: (peer: PeerConnectionInfo) => void;
+  onPeerNameUpdated: (peerId: string, name: string) => void;
   onPeerTransportUpdated: (peerId: string, transport: TransportKind) => void;
   onPeerLeft: (peerId: string) => void;
+  onLobbySync: (players: LobbyPlayer[]) => void;
   onStateSync: (state: GameState) => void;
   onClientAction: (action: ClientAction) => void;
   onActionError: (message: string) => void;
@@ -123,6 +125,13 @@ export class WebRtcRoomClient {
         // Host registers peer; starts with relay-ready fallback until WebRTC DataChannel opens
         this.ensurePeerLink(peerId);
         this.callbacks.onPeerJoined({ peerId, name, transport: 'relay' });
+        return;
+      }
+
+      if (type === 'peer_name_updated') {
+        const peerId = String(msg.peerId || '');
+        const name = String(msg.name || 'Player');
+        this.callbacks.onPeerNameUpdated(peerId, name);
         return;
       }
 
@@ -290,7 +299,9 @@ export class WebRtcRoomClient {
 
   private handleDataMessage(payload: Record<string, unknown>) {
     const kind = String(payload.kind || '');
-    if (kind === 'STATE_SYNC' && payload.state) {
+    if (kind === 'LOBBY_SYNC' && payload.players) {
+      this.callbacks.onLobbySync(payload.players as LobbyPlayer[]);
+    } else if (kind === 'STATE_SYNC' && payload.state) {
       this.callbacks.onStateSync(payload.state as GameState);
     } else if (kind === 'CLIENT_ACTION' && payload.action) {
       this.callbacks.onClientAction(payload.action as ClientAction);
@@ -335,6 +346,18 @@ export class WebRtcRoomClient {
     this.roomCode = '';
     this.isHost = false;
     this.sendWs({ type: 'leave_room' });
+  }
+
+  public updateName(name: string) {
+    this.sendWs({ type: 'update_name', name });
+  }
+
+  public broadcastLobby(players: LobbyPlayer[]) {
+    if (!this.isHost) return;
+    const payload = { kind: 'LOBBY_SYNC', players };
+    for (const peerId of this.peers.keys()) {
+      this.sendToPeer(peerId, payload);
+    }
   }
 
   public broadcastState(state: GameState) {

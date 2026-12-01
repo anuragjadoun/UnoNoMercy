@@ -1,8 +1,14 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, VolumeX, LogOut, RotateCw, RotateCcw, Trophy } from 'lucide-react';
-import { CardColor, GameState, UnoCard } from '../types/uno';
-import { isValidPlay } from '../engine/unoEngine';
+import { CardColor, GameState, PlayerState, UnoCard } from '../types/uno';
+import {
+  getMatchingNumberCombo,
+  hasAnyPlayableCard,
+  isNumberCard,
+  isValidPlay,
+} from '../engine/unoEngine';
 import { CardSizeVariant, UnoCardBack, UnoCardView } from './UnoCardView';
+import { PlayerAvatar } from './PlayerAvatar';
 
 interface GameTableProps {
   state: GameState;
@@ -12,15 +18,17 @@ interface GameTableProps {
   localError: string | null;
   onToggleMute: () => void;
   onLeaveRoom: () => void;
-  onPlayCard: (cardId: string, chosenColor?: CardColor) => void;
+  onPlayCard: (cardId: string, chosenColor?: CardColor, swapTargetId?: string) => void;
+  onPlayCombo: (cardIds: string[], swapTargetId?: string) => void;
   onDrawCard: () => void;
   onPassTurn: () => void;
   onCallUno: () => void;
   onCatchUno: () => void;
+  onRoulettePickColor: (color: CardColor) => void;
   onPlayAgain: () => void;
 }
 
-const ACTIVE_COLOR_PILL: Record<CardColor, { label: string; swatch: string }> = {
+const ACTIVE_COLOR_META: Record<CardColor, { label: string; swatch: string }> = {
   red: { label: 'Red', swatch: 'bg-red-500' },
   yellow: { label: 'Yellow', swatch: 'bg-amber-400' },
   green: { label: 'Green', swatch: 'bg-emerald-500' },
@@ -33,6 +41,61 @@ function getDynamicCardSize(count: number): CardSizeVariant {
   return 'hand-sm';
 }
 
+interface PlayerGridTileProps {
+  player: PlayerState;
+  isTurn: boolean;
+  isMe: boolean;
+}
+
+const PlayerGridTile: React.FC<PlayerGridTileProps> = React.memo(({ player, isTurn, isMe }) => {
+  return (
+    <div
+      className={`px-2.5 py-1.5 rounded-xl border transition-colors ${
+        player.eliminated
+          ? 'bg-red-950/35 border-red-500/25 opacity-60'
+          : player.finished
+          ? 'bg-amber-950/40 border-amber-400/40'
+          : isTurn
+          ? 'bg-emerald-950/90 border-emerald-400'
+          : 'bg-slate-950/70 border-white/10'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-1.5">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <PlayerAvatar avatarIndex={player.avatarIndex} size="sm" />
+          <span className="text-xs sm:text-sm font-bold text-white truncate">
+            {player.name}
+            {isMe ? ' (You)' : ''}
+          </span>
+        </div>
+
+        {player.eliminated ? (
+          <span className="text-[10px] font-mono font-bold text-red-300 shrink-0">OUT</span>
+        ) : player.finished ? (
+          <span className="text-[10px] font-mono font-bold text-amber-300 shrink-0">WIN</span>
+        ) : isTurn ? (
+          <span className="text-[10px] font-mono font-bold text-emerald-300 shrink-0">TURN</span>
+        ) : null}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 mt-1 text-[11px] text-slate-300">
+        <span className="font-mono tabular-nums">
+          {player.eliminated
+            ? 'Knocked out (25+)'
+            : player.finished
+            ? 'Winner'
+            : `${player.hand.length} ${player.hand.length === 1 ? 'card' : 'cards'}`}
+        </span>
+        {player.calledUno && !player.finished && !player.eliminated && (
+          <span className="font-display font-black text-[10px] text-amber-300">UNO!</span>
+        )}
+      </div>
+    </div>
+  );
+});
+
+PlayerGridTile.displayName = 'PlayerGridTile';
+
 export const GameTable: React.FC<GameTableProps> = ({
   state,
   myId,
@@ -42,62 +105,223 @@ export const GameTable: React.FC<GameTableProps> = ({
   onToggleMute,
   onLeaveRoom,
   onPlayCard,
+  onPlayCombo,
   onDrawCard,
   onPassTurn,
   onCallUno,
   onCatchUno,
+  onRoulettePickColor,
   onPlayAgain,
 }) => {
   const [pendingWildCard, setPendingWildCard] = useState<UnoCard | null>(null);
+  const [pendingSwapCard, setPendingSwapCard] = useState<UnoCard | null>(null);
+  const [pendingComboCards, setPendingComboCards] = useState<UnoCard[] | null>(null);
+  const [comboHighlightIds, setComboHighlightIds] = useState<string[]>([]);
+  const [comboToast, setComboToast] = useState<string | null>(null);
   const [tapWarning, setTapWarning] = useState<string | null>(null);
+  const comboTimerRef = useRef<number | null>(null);
 
-  const me = state.players.find((p) => p.id === myId) ?? state.players[0];
+  useEffect(() => {
+    return () => {
+      if (comboTimerRef.current !== null) {
+        window.clearTimeout(comboTimerRef.current);
+      }
+    };
+  }, []);
+
+  const me = useMemo(
+    () => state.players.find((p) => p.id === myId) ?? state.players[0],
+    [state.players, myId]
+  );
   const myHand = me?.hand ?? [];
   const currentPlayer = state.players[state.currentPlayerIndex];
-  const isMyTurn = state.phase === 'PLAYING' && currentPlayer?.id === myId && !me?.finished;
+  const isMyTurn =
+    state.phase === 'PLAYING' &&
+    !state.awaitingRoulettePlayerId &&
+    currentPlayer?.id === myId &&
+    !me?.finished &&
+    !me?.eliminated;
   const topCard = state.discardPile[state.discardPile.length - 1];
 
-  // Strict UNO! disable rule: disabled whenever myHand.length !== 2 or calledUno === true
-  const unoDisabled =
-    state.phase !== 'PLAYING' ||
-    Boolean(me?.finished) ||
-    myHand.length !== 2 ||
-    Boolean(me?.calledUno);
+  const myHasPlayable = useMemo(() => {
+    if (!topCard) return false;
+    return hasAnyPlayableCard(
+      myHand,
+      topCard,
+      state.activeColor,
+      state.pendingDrawCount,
+      state.pendingDrawMinValue
+    );
+  }, [myHand, topCard, state.activeColor, state.pendingDrawCount, state.pendingDrawMinValue]);
 
-  // CAUGHT! red alert rule: active & bright red on all OTHER players' screens when any other player has unoVulnerable === true
-  const hasVulnerableOpponent =
+  // Latest-Offender Rule: CAUGHT lights up in bright pulsing RED for all players OTHER than caughtTargetId
+  const canCatchLatestOffender =
     state.phase === 'PLAYING' &&
-    state.players.some((p) => p.id !== myId && !p.finished && p.unoVulnerable);
+    Boolean(state.caughtTargetId) &&
+    state.caughtTargetId !== myId;
+
+  const isMyRoulette =
+    state.phase === 'PLAYING' && state.awaitingRoulettePlayerId === myId;
+
+  const activeOpponents = useMemo(
+    () => state.players.filter((p) => p.id !== myId && !p.finished && !p.eliminated),
+    [state.players, myId]
+  );
 
   const cardSize = getDynamicCardSize(myHand.length);
 
-  const showTempWarning = (msg: string) => {
+  const showTempWarning = useCallback((msg: string) => {
     setTapWarning(msg);
     window.setTimeout(() => {
       setTapWarning((prev) => (prev === msg ? null : prev));
     }, 2200);
-  };
+  }, []);
 
-  const handleCardTap = (card: UnoCard) => {
-    if (state.phase !== 'PLAYING' || me?.finished) return;
-    if (!isMyTurn) {
-      showTempWarning(`Wait for ${currentPlayer?.name ?? 'current player'}'s turn.`);
-      return;
-    }
+  const handleCardTap = useCallback(
+    (card: UnoCard) => {
+      if (state.phase !== 'PLAYING' || me?.finished || me?.eliminated) return;
+      if (state.awaitingRoulettePlayerId) {
+        showTempWarning('Waiting for Color Roulette pick.');
+        return;
+      }
+      if (!isMyTurn) {
+        showTempWarning(`Wait for ${currentPlayer?.name ?? 'current player'}'s turn.`);
+        return;
+      }
 
-    const check = isValidPlay(card, topCard, state.activeColor, myHand.length);
-    if (!check.valid) {
-      showTempWarning(check.reason || 'Invalid card play.');
-      return;
-    }
+      const check = isValidPlay(
+        card,
+        topCard,
+        state.activeColor,
+        state.pendingDrawCount,
+        state.pendingDrawMinValue
+      );
+      if (!check.valid) {
+        showTempWarning(check.reason || 'Invalid card play.');
+        return;
+      }
 
-    if (card.color === 'wild') {
-      setPendingWildCard(card);
-      return;
-    }
+      // If it's a 7 card and won't empty my hand, prompt player to pick swap target if >= 2 opponents
+      if (card.value === '7' && myHand.length > 1 && activeOpponents.length >= 2) {
+        setPendingSwapCard(card);
+        return;
+      }
 
-    onPlayCard(card.id);
-  };
+      if (card.color === 'wild' && card.value !== 'wild_color_roulette') {
+        setPendingWildCard(card);
+        return;
+      }
+
+      const autoSwapTarget =
+        card.value === '7' && activeOpponents.length === 1 ? activeOpponents[0].id : undefined;
+      onPlayCard(card.id, undefined, autoSwapTarget);
+    },
+    [
+      state.phase,
+      state.awaitingRoulettePlayerId,
+      state.activeColor,
+      state.pendingDrawCount,
+      state.pendingDrawMinValue,
+      me?.finished,
+      me?.eliminated,
+      isMyTurn,
+      currentPlayer?.name,
+      topCard,
+      myHand.length,
+      activeOpponents,
+      onPlayCard,
+      showTempWarning,
+    ]
+  );
+
+  const handleCardLongPress = useCallback(
+    (card: UnoCard) => {
+      if (comboTimerRef.current !== null) return;
+      if (state.phase !== 'PLAYING' || me?.finished || me?.eliminated) return;
+      if (state.awaitingRoulettePlayerId) {
+        showTempWarning('Waiting for Color Roulette pick.');
+        return;
+      }
+      if (!isMyTurn) {
+        showTempWarning(`Wait for ${currentPlayer?.name ?? 'current player'}'s turn.`);
+        return;
+      }
+
+      // Strict Normal Number Cards Only (0-9)
+      if (!isNumberCard(card)) {
+        handleCardTap(card);
+        return;
+      }
+
+      const check = isValidPlay(
+        card,
+        topCard,
+        state.activeColor,
+        state.pendingDrawCount,
+        state.pendingDrawMinValue
+      );
+      if (!check.valid) {
+        showTempWarning(check.reason || 'Invalid card play.');
+        return;
+      }
+
+      const matching = getMatchingNumberCombo(myHand, card);
+      if (matching.length < 2) {
+        handleCardTap(card);
+        return;
+      }
+
+      // 2 or more identical number cards -> pulse all matching copies & throw together!
+      const ids = matching.map((c) => c.id);
+      setComboHighlightIds(ids);
+      const toastMsg = `Combo Play! x${matching.length}`;
+      setComboToast(toastMsg);
+      window.setTimeout(() => {
+        setComboToast((prev) => (prev === toastMsg ? null : prev));
+      }, 2000);
+
+      comboTimerRef.current = window.setTimeout(() => {
+        comboTimerRef.current = null;
+        setComboHighlightIds([]);
+
+        if (
+          card.value === '7' &&
+          myHand.length > matching.length &&
+          activeOpponents.length >= 2
+        ) {
+          setPendingSwapCard(null);
+          setPendingComboCards(matching);
+          return;
+        }
+
+        const autoSwapTarget =
+          card.value === '7' &&
+          myHand.length > matching.length &&
+          activeOpponents.length === 1
+            ? activeOpponents[0].id
+            : undefined;
+
+        onPlayCombo(ids, autoSwapTarget);
+      }, 220);
+    },
+    [
+      state.phase,
+      state.awaitingRoulettePlayerId,
+      state.activeColor,
+      state.pendingDrawCount,
+      state.pendingDrawMinValue,
+      me?.finished,
+      me?.eliminated,
+      isMyTurn,
+      currentPlayer?.name,
+      topCard,
+      myHand,
+      activeOpponents,
+      handleCardTap,
+      onPlayCombo,
+      showTempWarning,
+    ]
+  );
 
   const handleChooseWildColor = (color: CardColor) => {
     if (!pendingWildCard) return;
@@ -106,40 +330,58 @@ export const GameTable: React.FC<GameTableProps> = ({
     onPlayCard(cardId, color);
   };
 
-  const activeColorMeta = ACTIVE_COLOR_PILL[state.activeColor];
-  const displayMessage = localError || tapWarning || state.alert?.text || '';
-  const isCaughtBanner = !localError && !tapWarning && state.alert?.kind === 'caught';
+  const handleChooseSwapTarget = (targetId: string) => {
+    if (pendingComboCards && pendingComboCards.length >= 2) {
+      const ids = pendingComboCards.map((c) => c.id);
+      setPendingComboCards(null);
+      onPlayCombo(ids, targetId);
+      return;
+    }
+    if (!pendingSwapCard) return;
+    const cardId = pendingSwapCard.id;
+    setPendingSwapCard(null);
+    onPlayCard(cardId, undefined, targetId);
+  };
 
-  // Standings sorted by rank then remaining cards for Game Over view
-  const rankedPlayers = [...state.players].sort((a, b) => {
-    if (a.finishRank !== null && b.finishRank !== null) return a.finishRank - b.finishRank;
-    if (a.finishRank !== null) return -1;
-    if (b.finishRank !== null) return 1;
-    return a.hand.length - b.hand.length;
-  });
+  const activeColorMeta = ACTIVE_COLOR_META[state.activeColor];
+  const displayMessage = localError || comboToast || tapWarning || state.alert?.text || '';
+  const isCaughtBanner = !localError && !comboToast && !tapWarning && state.alert?.kind === 'caught';
+  const isKnockoutBanner = !localError && !comboToast && !tapWarning && state.alert?.kind === 'knockout';
+  const isComboBanner = Boolean(comboToast);
+
+  const winnerPlayer = state.players.find((p) => p.id === state.winnerId);
+  const sortedStandings = useMemo(() => {
+    return [...state.players].sort((a, b) => {
+      if (a.id === state.winnerId) return -1;
+      if (b.id === state.winnerId) return 1;
+      if (a.eliminated && !b.eliminated) return 1;
+      if (!a.eliminated && b.eliminated) return -1;
+      return a.hand.length - b.hand.length;
+    });
+  }, [state.players, state.winnerId]);
 
   return (
     <div className="min-h-dvh felt-surface flex flex-col justify-between overflow-x-hidden select-none">
-      {/* Compact Top Bar */}
+      {/* Minimal Header: ONLY NoMercyUno brand on the top-left */}
       <header className="w-full max-w-5xl mx-auto px-3 py-2 flex items-center justify-between gap-2 border-b border-white/10">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="font-display font-black text-base sm:text-lg text-white whitespace-nowrap shrink-0">
-            letsplayuno
-          </span>
-          <span className="text-white/25" aria-hidden="true">·</span>
-          <span className="font-mono text-xs font-bold text-emerald-300 whitespace-nowrap shrink-0">
-            {state.roomCode}
-          </span>
-        </div>
+        <span className="font-display font-black text-base sm:text-lg text-white whitespace-nowrap shrink-0">
+          NoMercyUno
+        </span>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <span className="font-mono text-xs font-bold text-emerald-300 px-2 py-1 rounded-md bg-slate-950/60 border border-white/10 whitespace-nowrap">
+            {state.roomCode}
+          </span>
+
           <div className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-950/60 border border-white/10 text-[11px] font-medium text-slate-200 whitespace-nowrap">
             {state.direction === 1 ? (
               <RotateCw className="w-3.5 h-3.5 text-emerald-400" />
             ) : (
               <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
             )}
-            <span className="hidden sm:inline">{state.direction === 1 ? 'Clockwise' : 'Counter-CW'}</span>
+            <span className="hidden sm:inline">
+              {state.direction === 1 ? 'Clockwise' : 'Counter-CW'}
+            </span>
           </div>
 
           <button
@@ -166,58 +408,29 @@ export const GameTable: React.FC<GameTableProps> = ({
       {/* Top Multi-Row Player Grid */}
       <section aria-label="Players" className="w-full max-w-5xl mx-auto px-2 sm:px-3 pt-2">
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5 sm:gap-2">
-          {state.players.map((p, index) => {
-            const isTurn = state.phase === 'PLAYING' && index === state.currentPlayerIndex && !p.finished;
-            const isMe = p.id === myId;
-            return (
-              <div
-                key={p.id}
-                className={`px-2.5 py-1.5 rounded-xl border transition-colors ${
-                  p.finished
-                    ? 'bg-slate-950/45 border-white/10 opacity-75'
-                    : isTurn
-                    ? 'bg-emerald-950/90 border-emerald-400 shadow-sm'
-                    : 'bg-slate-950/65 border-white/10'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="text-xs sm:text-sm font-bold text-white truncate">
-                    {p.name}
-                    {isMe ? ' (You)' : ''}
-                  </span>
-                  {p.finished ? (
-                    <span className="text-[11px] font-mono font-bold text-amber-300 shrink-0">
-                      #{p.finishRank}
-                    </span>
-                  ) : isTurn ? (
-                    <span className="text-[10px] font-mono font-bold text-emerald-300 shrink-0">
-                      TURN
-                    </span>
-                  ) : null}
-                </div>
-                <div className="flex items-center justify-between gap-2 mt-0.5 text-[11px] text-slate-300">
-                  <span className="font-mono tabular-nums">
-                    {p.finished ? 'Finished' : `${p.hand.length} ${p.hand.length === 1 ? 'card' : 'cards'}`}
-                  </span>
-                  {p.calledUno && !p.finished && (
-                    <span className="font-display font-black text-[10px] text-amber-300">
-                      UNO!
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+          {state.players.map((p, index) => (
+            <PlayerGridTile
+              key={p.id}
+              player={p}
+              isTurn={
+                state.phase === 'PLAYING' &&
+                index === state.currentPlayerIndex &&
+                !p.finished &&
+                !p.eliminated
+              }
+              isMe={p.id === myId}
+            />
+          ))}
         </div>
       </section>
 
-      {/* Center Table Zone: Draw Pile + Discard Pile + Event Banner */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-3 py-2 flex flex-col items-center justify-center gap-3">
+      {/* Center Table Zone: Draw Pile + Discard Pile + Stack Badge + Alert */}
+      <main className="flex-1 w-full max-w-5xl mx-auto px-3 py-2 flex flex-col items-center justify-center gap-2.5">
         <div className="flex items-center justify-center gap-5 sm:gap-8">
           <UnoCardBack
             deckCount={state.drawPile.length}
-            onClick={isMyTurn && !state.hasDrawnThisTurn ? onDrawCard : undefined}
-            disabled={!isMyTurn || state.hasDrawnThisTurn}
+            onClick={isMyTurn ? onDrawCard : undefined}
+            disabled={!isMyTurn}
           />
 
           <div className="flex flex-col items-center gap-2">
@@ -231,24 +444,33 @@ export const GameTable: React.FC<GameTableProps> = ({
           </div>
         </div>
 
-        {/* Active Color + Live Table Message */}
         <div className="flex flex-col items-center gap-1.5 w-full max-w-lg text-center">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-slate-200">
+          <div className="inline-flex flex-wrap items-center justify-center gap-2 text-xs font-semibold text-slate-200">
             <span className={`w-3 h-3 rounded-full border border-white/70 ${activeColorMeta.swatch}`} />
-            <span>Active Color: {activeColorMeta.label}</span>
+            <span>Active: {activeColorMeta.label}</span>
             <span className="text-white/30" aria-hidden="true">·</span>
             <span>{isMyTurn ? 'Your Turn' : `${currentPlayer?.name ?? ''}'s Turn`}</span>
+            {state.pendingDrawCount > 0 && (
+              <>
+                <span className="text-white/30" aria-hidden="true">·</span>
+                <span className="font-mono font-bold text-amber-300">
+                  Stack +{state.pendingDrawCount}
+                </span>
+              </>
+            )}
           </div>
 
           {displayMessage && (
             <div
               role="status"
               className={`w-full px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition-colors ${
-                isCaughtBanner
-                  ? 'bg-red-600/90 border-red-300 text-white shadow-md'
+                isCaughtBanner || isKnockoutBanner
+                  ? 'bg-red-600/90 border-red-300 text-white'
+                  : isComboBanner
+                  ? 'bg-amber-400 border-amber-300 text-slate-950 font-extrabold'
                   : localError || tapWarning
                   ? 'bg-amber-950/90 border-amber-400/50 text-amber-200'
-                  : 'bg-slate-950/60 border-white/10 text-slate-200'
+                  : 'bg-slate-950/65 border-white/10 text-slate-200'
               }`}
             >
               {displayMessage}
@@ -257,11 +479,19 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
       </main>
 
-      {/* Bottom Controls + Zero-Scroll Multi-Row Card Hand */}
-      <footer className="w-full max-w-5xl mx-auto px-2 sm:px-4 pb-3 pt-1 flex flex-col gap-2.5">
-        {/* Bottom Action Bar */}
+      {/* Bottom Controls + Zero-Scroll Multi-Row Card Hand + Subtle Footer */}
+      <footer className="w-full max-w-5xl mx-auto px-2 sm:px-4 pb-2 pt-1 flex flex-col gap-2">
         <div className="flex items-center justify-center gap-2 sm:gap-3">
-          {isMyTurn && state.hasDrawnThisTurn ? (
+          {state.pendingDrawCount > 0 ? (
+            <button
+              type="button"
+              onClick={onDrawCard}
+              disabled={!isMyTurn}
+              className="min-h-[44px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Take +{state.pendingDrawCount}
+            </button>
+          ) : isMyTurn && state.hasDrawnThisTurn && myHasPlayable ? (
             <button
               type="button"
               onClick={onPassTurn}
@@ -273,46 +503,48 @@ export const GameTable: React.FC<GameTableProps> = ({
             <button
               type="button"
               onClick={onDrawCard}
-              disabled={!isMyTurn || state.hasDrawnThisTurn}
+              disabled={!isMyTurn}
               className="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-display font-bold text-sm disabled:opacity-45 disabled:hover:bg-slate-800 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
             >
-              Draw Card
+              {isMyTurn && !myHasPlayable ? 'Draw Until Playable' : 'Draw Card'}
             </button>
           )}
 
-          {/* STRICT UNO! BUTTON: Always visible, disabled when myHand.length !== 2 or calledUno === true, ZERO highlight/glow/pulse/color change */}
+          {/* Neutral UNO button visible for everyone; clicking only works at exact 2 cards */}
           <button
             type="button"
             onClick={onCallUno}
-            disabled={unoDisabled}
-            className="min-h-[44px] px-5 rounded-xl bg-slate-800 text-slate-100 border border-slate-600 hover:bg-slate-700 font-display font-extrabold text-sm tracking-wide disabled:opacity-45 disabled:hover:bg-slate-800 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[44px] px-5 rounded-xl bg-slate-800 text-slate-100 border border-slate-600 hover:bg-slate-700 active:scale-95 font-display font-extrabold text-sm tracking-wide transition-colors cursor-pointer whitespace-nowrap"
           >
-            UNO!
+            UNO
           </button>
 
-          {/* CAUGHT! BUTTON: Bright red pulsing alert when ANY OTHER player is unoVulnerable === true, neutral otherwise */}
+          {/* CAUGHT button: Neutral normally, bright pulsing RED for all other players when Latest-Offender exists */}
           <button
             type="button"
             onClick={onCatchUno}
-            disabled={!hasVulnerableOpponent}
-            className={`min-h-[44px] px-4 rounded-xl border font-display font-extrabold text-sm tracking-wide transition-colors whitespace-nowrap ${
-              hasVulnerableOpponent
-                ? 'bg-red-600 text-white border-red-400 shadow-lg shadow-red-600/50 animate-pulse cursor-pointer'
-                : 'bg-slate-800 text-slate-300 border-slate-600 opacity-45 cursor-not-allowed'
+            className={`min-h-[44px] px-4 rounded-xl border font-display font-extrabold text-sm tracking-wide transition-colors cursor-pointer whitespace-nowrap ${
+              canCatchLatestOffender
+                ? 'bg-red-600 text-white border-red-400 shadow-lg shadow-red-600/50 animate-pulse'
+                : 'bg-slate-800 text-slate-100 border-slate-600 hover:bg-slate-700'
             }`}
           >
-            CAUGHT!
+            CAUGHT
           </button>
         </div>
 
-        {/* ZERO-SCROLL MULTI-ROW CARD HAND (All cards visible at once, NO overflow-x-auto, 100% equal brightness) */}
+        {/* ZERO-SCROLL MULTI-ROW CARD HAND (All 20-24+ cards visible at once, equal brightness) */}
         <div
           aria-label={`Your hand (${myHand.length} cards)`}
           className="w-full overflow-x-hidden"
         >
-          {me?.finished ? (
-            <div className="py-4 text-center text-sm font-semibold text-emerald-300">
-              You finished in #{me.finishRank} place! Watching remaining players finish...
+          {me?.eliminated ? (
+            <div className="py-3 text-center text-sm font-semibold text-red-300">
+              You hit 25+ cards and were knocked out! Watching remaining survivors...
+            </div>
+          ) : me?.finished ? (
+            <div className="py-3 text-center text-sm font-semibold text-emerald-300">
+              You won the match!
             </div>
           ) : (
             <div
@@ -321,9 +553,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   ? myHand.length >= 6
                     ? 'gap-y-1.5 [&>button]:-ml-1.5 [&>button:first-child]:ml-0 sm:gap-1.5 sm:[&>button]:ml-0'
                     : 'gap-1.5'
-                  : myHand.length <= 14
-                  ? 'gap-1 gap-y-1.5'
-                  : 'gap-1 gap-y-1'
+                  : 'gap-1'
               }`}
             >
               {myHand.map((card) => (
@@ -331,17 +561,23 @@ export const GameTable: React.FC<GameTableProps> = ({
                   key={card.id}
                   card={card}
                   size={cardSize}
-                  onClick={() => handleCardTap(card)}
+                  onCardClick={handleCardTap}
+                  onCardLongPress={handleCardLongPress}
+                  comboHighlighted={comboHighlightIds.includes(card.id)}
                 />
               ))}
             </div>
           )}
         </div>
+
+        <div className="text-center text-[10px] text-slate-400/55 pt-0.5">
+          developed and designed by Anurag jadoun
+        </div>
       </footer>
 
       {/* Wild Color Picker Modal */}
       {pendingWildCard && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
           <div className="w-full max-w-xs bg-slate-900 border border-white/15 rounded-2xl p-5 space-y-4 text-center">
             <h2 className="font-display font-bold text-lg text-white">Choose Wild Color</h2>
             <div className="grid grid-cols-2 gap-3">
@@ -385,49 +621,136 @@ export const GameTable: React.FC<GameTableProps> = ({
         </div>
       )}
 
-      {/* Play-Until-1-Loser Round Summary Modal */}
+      {/* 7 Card Swap Hands Modal */}
+      {(pendingSwapCard || pendingComboCards) && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+          <div className="w-full max-w-xs bg-slate-900 border border-white/15 rounded-2xl p-5 space-y-3">
+            <h2 className="font-display font-bold text-lg text-white text-center">
+              Swap Hands With
+            </h2>
+            <div className="space-y-2">
+              {activeOpponents.map((opp) => (
+                <button
+                  key={opp.id}
+                  type="button"
+                  onClick={() => handleChooseSwapTarget(opp.id)}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <PlayerAvatar avatarIndex={opp.avatarIndex} size="sm" />
+                    <span className="font-semibold text-sm text-white truncate">{opp.name}</span>
+                  </div>
+                  <span className="font-mono text-xs text-emerald-300 tabular-nums shrink-0">
+                    {opp.hand.length} cards
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingSwapCard(null);
+                setPendingComboCards(null);
+              }}
+              className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Color Roulette Victim Picker Modal */}
+      {isMyRoulette && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="w-full max-w-xs bg-slate-900 border border-amber-400/40 rounded-2xl p-5 space-y-4 text-center">
+            <div>
+              <h2 className="font-display font-extrabold text-lg text-amber-300">
+                Color Roulette!
+              </h2>
+              <p className="text-xs text-slate-300 mt-1">
+                Pick a color. Cards flip until that color appears—and you take them all!
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => onRoulettePickColor('red')}
+                className="h-14 rounded-xl bg-red-600 hover:bg-red-500 border-2 border-white font-display font-bold text-white cursor-pointer"
+              >
+                Red
+              </button>
+              <button
+                type="button"
+                onClick={() => onRoulettePickColor('blue')}
+                className="h-14 rounded-xl bg-blue-600 hover:bg-blue-500 border-2 border-white font-display font-bold text-white cursor-pointer"
+              >
+                Blue
+              </button>
+              <button
+                type="button"
+                onClick={() => onRoulettePickColor('green')}
+                className="h-14 rounded-xl bg-emerald-600 hover:bg-emerald-500 border-2 border-white font-display font-bold text-white cursor-pointer"
+              >
+                Green
+              </button>
+              <button
+                type="button"
+                onClick={() => onRoulettePickColor('yellow')}
+                className="h-14 rounded-xl bg-amber-400 hover:bg-amber-300 border-2 border-white font-display font-bold text-slate-950 cursor-pointer"
+              >
+                Yellow
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Game Over Modal */}
       {state.phase === 'GAME_OVER' && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-slate-950 border border-white/15 rounded-2xl p-6 space-y-5">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-amber-300">
                 <Trophy className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="font-display font-extrabold text-xl text-white">Round Complete</h2>
-                <p className="text-xs text-slate-400">Play-until-1-loser final standings</p>
+                <h2 className="font-display font-extrabold text-xl text-white">
+                  {winnerPlayer ? `${winnerPlayer.name} Wins!` : 'Match Complete'}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {state.winReason || 'NoMercyUno final standings'}
+                </p>
               </div>
             </div>
 
             <div className="space-y-2">
-              {rankedPlayers.map((p) => {
-                const isLoser = p.id === state.loserId;
+              {sortedStandings.map((p) => {
+                const isWinner = p.id === state.winnerId;
                 return (
                   <div
                     key={p.id}
                     className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border ${
-                      isLoser
-                        ? 'bg-red-950/40 border-red-500/30'
+                      isWinner
+                        ? 'bg-emerald-950/50 border-emerald-400/40'
+                        : p.eliminated
+                        ? 'bg-red-950/35 border-red-500/25'
                         : 'bg-slate-900/80 border-white/10'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`font-mono font-bold text-xs px-2 py-0.5 rounded ${
-                          isLoser
-                            ? 'bg-red-600/30 text-red-200'
-                            : 'bg-emerald-500/20 text-emerald-300'
-                        }`}
-                      >
-                        {isLoser ? 'LOSER' : `#${p.finishRank}`}
-                      </span>
+                      <PlayerAvatar avatarIndex={p.avatarIndex} size="sm" />
                       <span className="font-semibold text-sm text-white truncate">
                         {p.name}
                         {p.id === myId ? ' (You)' : ''}
                       </span>
                     </div>
                     <span className="font-mono text-xs text-slate-300 tabular-nums shrink-0">
-                      {isLoser ? `${p.hand.length} cards left` : 'Out'}
+                      {isWinner
+                        ? 'WINNER'
+                        : p.eliminated
+                        ? 'Knocked Out'
+                        : `${p.hand.length} cards`}
                     </span>
                   </div>
                 );

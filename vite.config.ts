@@ -25,6 +25,15 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const distSw = path.resolve(distDir, 'sw.js');
+          if (fs.existsSync(distSw)) {
+            const swContent = fs.readFileSync(distSw, 'utf8');
+            const stamped = swContent.replace(
+              "const APP_VERSION = 'v1';",
+              `const APP_VERSION = 'v-${Date.now()}';`
+            );
+            fs.writeFileSync(distSw, stamped, 'utf8');
+          }
         },
       },
     ],

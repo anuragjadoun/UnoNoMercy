@@ -25,6 +25,7 @@ interface RoomRecord {
 }
 
 const PORT = Number(process.env.PORT || 3000);
+const APP_BOOT_VERSION = String(Date.now());
 const clients = new Map<string, ClientMeta>();
 const rooms = new Map<string, RoomRecord>();
 
@@ -100,6 +101,16 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, rooms: rooms.size });
+  });
+
+  app.get('/api/version', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ version: APP_BOOT_VERSION });
+  });
+
+  app.use(['/sw.js', '/manifest.json'], (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, must-revalidate');
+    next();
   });
 
   const server = http.createServer(app);
@@ -217,6 +228,30 @@ async function startServer() {
         return;
       }
 
+      if (type === 'update_name') {
+        const name = String(msg.name || '').trim().slice(0, 18) || 'Player';
+        meta.name = name;
+        if (meta.roomCode) {
+          const room = rooms.get(meta.roomCode);
+          if (room) {
+            if (meta.isHost) {
+              room.hostName = name;
+              broadcastRoomList();
+            } else {
+              const host = clients.get(room.hostPeerId);
+              if (host) {
+                sendJson(host.ws, {
+                  type: 'peer_name_updated',
+                  peerId,
+                  name,
+                });
+              }
+            }
+          }
+        }
+        return;
+      }
+
       if (type === 'leave_room') {
         removePeerFromRoom(peerId);
         return;
@@ -290,7 +325,7 @@ async function startServer() {
   }
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`letsplayuno server listening on http://0.0.0.0:${PORT}`);
+    console.log(`NoMercyUno server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="felt" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#145338" />
+      <stop offset="100%" stop-color="#071810" />
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="108" fill="url(#felt)" />
+  <g transform="translate(256 256) rotate(-10)">
+    <rect x="-126" y="-176" width="252" height="352" rx="34" fill="#0f172a" stroke="#ffffff" stroke-width="16" />
+    <clipPath id="cardClip">
+      <rect x="-118" y="-168" width="236" height="336" rx="26" />
+    </clipPath>
+    <g clip-path="url(#cardClip)">
+      <rect x="-120" y="-170" width="120" height="170" fill="#dc2626" />
+      <rect x="0" y="-170" width="120" height="170" fill="#2563eb" />
+      <rect x="-120" y="0" width="120" height="170" fill="#facc15" />
+      <rect x="0" y="0" width="120" height="170" fill="#16a34a" />
+    </g>
+    <ellipse cx="0" cy="0" rx="88" ry="120" transform="rotate(14)" fill="#091d14" stroke="#ffffff" stroke-width="10" />
+    <text x="0" y="18" text-anchor="middle" font-family="system-ui, sans-serif" font-weight="900" font-size="68" fill="#facc15" letter-spacing="-2">UNO</text>
+  </g>
+</svg>
