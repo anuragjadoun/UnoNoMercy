@@ -4,7 +4,6 @@ import {
   ClientAction,
   GameState,
   LobbyPlayer,
-  PublicRoomSummary,
   TransportKind,
 } from './types/uno';
 import {
@@ -51,7 +50,6 @@ export default function App() {
 
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('quick_pin');
   const [wsConnected, setWsConnected] = useState(false);
-  const [publicRooms, setPublicRooms] = useState<PublicRoomSummary[]>([]);
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [isHotspotRoom, setIsHotspotRoom] = useState(false);
   const [myId, setMyId] = useState<string>('');
@@ -220,8 +218,8 @@ export default function App() {
       onConnectionStatus: (connected) => {
         setWsConnected(connected);
       },
-      onRoomsList: (rooms) => {
-        setPublicRooms(rooms);
+      onRoomsList: () => {
+        // Open rooms list intentionally hidden for a cleaner home lobby
       },
       onRoomCreated: (code, peerId) => {
         setJoinError(null);
@@ -651,7 +649,6 @@ export default function App() {
         isHotspotRoom={isHotspotRoom}
         isHost={isHost}
         lobbyPlayers={lobbyPlayers}
-        publicRooms={publicRooms}
         connected={wsConnected}
         joinError={joinError}
         isStandalone={isStandalone}
@@ -661,7 +658,6 @@ export default function App() {
         onCreateHotspotInvite={handleCreateHotspotInvite}
         onAcceptHotspotReply={handleAcceptHotspotReply}
         onJoinHotspotInvite={handleJoinHotspotInvite}
-        onRefreshRooms={() => clientRef.current?.refreshRooms()}
         onLeaveRoom={handleLeaveRoom}
         onAddBot={handleAddBot}
         onRemoveBot={handleRemoveBot}

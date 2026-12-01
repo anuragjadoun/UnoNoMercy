@@ -54,10 +54,10 @@ const PlayerGridTile: React.FC<PlayerGridTileProps> = React.memo(({ player, isTu
         player.eliminated
           ? 'bg-red-950/35 border-red-500/25 opacity-60'
           : player.finished
-          ? 'bg-amber-950/40 border-amber-400/40'
+          ? 'bg-amber-950/40 border-[#F59E0B]/50'
           : isTurn
-          ? 'bg-emerald-950/90 border-emerald-400'
-          : 'bg-slate-950/70 border-white/10'
+          ? 'bg-[#1f2636] border-[#F59E0B]'
+          : 'bg-[#151A24] border-white/[0.08]'
       }`}
     >
       <div className="flex items-center justify-between gap-1.5">
@@ -72,9 +72,9 @@ const PlayerGridTile: React.FC<PlayerGridTileProps> = React.memo(({ player, isTu
         {player.eliminated ? (
           <span className="text-[10px] font-mono font-bold text-red-300 shrink-0">OUT</span>
         ) : player.finished ? (
-          <span className="text-[10px] font-mono font-bold text-amber-300 shrink-0">WIN</span>
+          <span className="text-[10px] font-mono font-bold text-[#F59E0B] shrink-0">WIN</span>
         ) : isTurn ? (
-          <span className="text-[10px] font-mono font-bold text-emerald-300 shrink-0">TURN</span>
+          <span className="text-[10px] font-mono font-bold text-[#F59E0B] shrink-0">TURN</span>
         ) : null}
       </div>
 
@@ -361,23 +361,23 @@ export const GameTable: React.FC<GameTableProps> = ({
   }, [state.players, state.winnerId]);
 
   return (
-    <div className="min-h-dvh felt-surface flex flex-col justify-between overflow-x-hidden select-none">
+    <div className="game-locked obsidian-surface flex flex-col justify-between select-none">
       {/* Minimal Header: ONLY NoMercyUno brand on the top-left */}
-      <header className="w-full max-w-5xl mx-auto px-3 py-2 flex items-center justify-between gap-2 border-b border-white/10">
+      <header className="w-full max-w-5xl mx-auto px-3 py-2 flex items-center justify-between gap-2 border-b border-white/[0.08]">
         <span className="font-display font-black text-base sm:text-lg text-white whitespace-nowrap shrink-0">
-          NoMercyUno
+          NoMercy<span className="text-[#E52521]">Uno</span>
         </span>
 
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          <span className="font-mono text-xs font-bold text-emerald-300 px-2 py-1 rounded-md bg-slate-950/60 border border-white/10 whitespace-nowrap">
+          <span className="font-mono text-xs font-bold text-[#F59E0B] px-2 py-1 rounded-md bg-[#151A24] border border-white/[0.08] whitespace-nowrap">
             {state.roomCode}
           </span>
 
-          <div className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-950/60 border border-white/10 text-[11px] font-medium text-slate-200 whitespace-nowrap">
+          <div className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#151A24] border border-white/[0.08] text-[11px] font-medium text-slate-200 whitespace-nowrap">
             {state.direction === 1 ? (
-              <RotateCw className="w-3.5 h-3.5 text-emerald-400" />
+              <RotateCw className="w-3.5 h-3.5 text-[#F59E0B]" />
             ) : (
-              <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+              <RotateCcw className="w-3.5 h-3.5 text-[#E52521]" />
             )}
             <span className="hidden sm:inline">
               {state.direction === 1 ? 'Clockwise' : 'Counter-CW'}
@@ -388,7 +388,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
-            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-slate-950/60 border border-white/10 text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg bg-[#151A24] border border-white/[0.08] text-slate-200 hover:border-white/25 transition-colors cursor-pointer"
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
@@ -397,7 +397,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             type="button"
             onClick={onLeaveRoom}
             aria-label="Leave Room"
-            className="min-h-[36px] px-2.5 flex items-center gap-1 rounded-lg bg-slate-950/60 border border-white/10 text-xs font-semibold text-slate-200 hover:bg-slate-800 transition-colors cursor-pointer"
+            className="min-h-[36px] px-2.5 flex items-center gap-1 rounded-lg bg-[#151A24] border border-white/[0.08] text-xs font-semibold text-slate-200 hover:border-white/25 transition-colors cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Leave</span>
@@ -465,12 +465,12 @@ export const GameTable: React.FC<GameTableProps> = ({
               role="status"
               className={`w-full px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition-colors ${
                 isCaughtBanner || isKnockoutBanner
-                  ? 'bg-red-600/90 border-red-300 text-white'
+                  ? 'bg-[#E52521] border-red-300 text-white'
                   : isComboBanner
-                  ? 'bg-amber-400 border-amber-300 text-slate-950 font-extrabold'
+                  ? 'bg-[#F59E0B] border-amber-300 text-[#0B0E14] font-extrabold'
                   : localError || tapWarning
-                  ? 'bg-amber-950/90 border-amber-400/50 text-amber-200'
-                  : 'bg-slate-950/65 border-white/10 text-slate-200'
+                  ? 'bg-amber-950/90 border-[#F59E0B]/50 text-amber-200'
+                  : 'bg-[#151A24] border-white/[0.08] text-slate-200'
               }`}
             >
               {displayMessage}
@@ -480,14 +480,14 @@ export const GameTable: React.FC<GameTableProps> = ({
       </main>
 
       {/* Bottom Controls + Zero-Scroll Multi-Row Card Hand + Subtle Footer */}
-      <footer className="w-full max-w-5xl mx-auto px-2 sm:px-4 pb-2 pt-1 flex flex-col gap-2">
+      <footer className="w-full max-w-5xl mx-auto px-2 sm:px-4 pb-1 pt-1 flex flex-col gap-2">
         <div className="flex items-center justify-center gap-2 sm:gap-3">
           {state.pendingDrawCount > 0 ? (
             <button
               type="button"
               onClick={onDrawCard}
               disabled={!isMyTurn}
-              className="min-h-[44px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] text-[#0B0E14] font-display font-bold text-sm disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
             >
               Take +{state.pendingDrawCount}
             </button>
@@ -495,7 +495,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             <button
               type="button"
               onClick={onPassTurn}
-              className="min-h-[44px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] px-4 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] text-[#0B0E14] font-display font-bold text-sm transition-colors cursor-pointer whitespace-nowrap"
             >
               Pass Turn
             </button>
@@ -504,7 +504,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               type="button"
               onClick={onDrawCard}
               disabled={!isMyTurn}
-              className="min-h-[44px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-display font-bold text-sm disabled:opacity-45 disabled:hover:bg-slate-800 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] px-4 rounded-xl bg-[#151A24] hover:border-white/25 border border-white/[0.12] text-slate-100 font-display font-bold text-sm disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
             >
               {isMyTurn && !myHasPlayable ? 'Draw Until Playable' : 'Draw Card'}
             </button>
@@ -514,7 +514,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           <button
             type="button"
             onClick={onCallUno}
-            className="min-h-[44px] px-5 rounded-xl bg-slate-800 text-slate-100 border border-slate-600 hover:bg-slate-700 active:scale-95 font-display font-extrabold text-sm tracking-wide transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[44px] px-5 rounded-xl bg-[#151A24] text-slate-100 border border-white/[0.12] hover:border-white/25 active:scale-95 font-display font-extrabold text-sm tracking-wide transition-colors cursor-pointer whitespace-nowrap"
           >
             UNO
           </button>
@@ -525,8 +525,8 @@ export const GameTable: React.FC<GameTableProps> = ({
             onClick={onCatchUno}
             className={`min-h-[44px] px-4 rounded-xl border font-display font-extrabold text-sm tracking-wide transition-colors cursor-pointer whitespace-nowrap ${
               canCatchLatestOffender
-                ? 'bg-red-600 text-white border-red-400 shadow-lg shadow-red-600/50 animate-pulse'
-                : 'bg-slate-800 text-slate-100 border-slate-600 hover:bg-slate-700'
+                ? 'bg-[#E52521] text-white border-red-400 shadow-lg shadow-red-600/50 animate-pulse'
+                : 'bg-[#151A24] text-slate-100 border-white/[0.12] hover:border-white/25'
             }`}
           >
             CAUGHT
@@ -543,7 +543,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               You hit 25+ cards and were knocked out! Watching remaining survivors...
             </div>
           ) : me?.finished ? (
-            <div className="py-3 text-center text-sm font-semibold text-emerald-300">
+            <div className="py-3 text-center text-sm font-semibold text-[#F59E0B]">
               You won the match!
             </div>
           ) : (
@@ -570,7 +570,7 @@ export const GameTable: React.FC<GameTableProps> = ({
           )}
         </div>
 
-        <div className="text-center text-[10px] text-slate-400/55 pt-0.5">
+        <div className="text-center text-[10px] text-slate-500 pt-0.5">
           developed and designed by Anurag jadoun
         </div>
       </footer>
@@ -709,9 +709,9 @@ export const GameTable: React.FC<GameTableProps> = ({
       {/* Game Over Modal */}
       {state.phase === 'GAME_OVER' && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-slate-950 border border-white/15 rounded-2xl p-6 space-y-5">
+          <div className="w-full max-w-md bg-[#151A24] border border-white/[0.1] rounded-2xl p-6 space-y-5">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-amber-300">
+              <div className="w-10 h-10 rounded-xl bg-[#F59E0B]/15 border border-[#F59E0B]/30 flex items-center justify-center text-[#F59E0B]">
                 <Trophy className="w-5 h-5" />
               </div>
               <div>
@@ -732,10 +732,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                     key={p.id}
                     className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl border ${
                       isWinner
-                        ? 'bg-emerald-950/50 border-emerald-400/40'
+                        ? 'bg-[#F59E0B]/15 border-[#F59E0B]/45'
                         : p.eliminated
                         ? 'bg-red-950/35 border-red-500/25'
-                        : 'bg-slate-900/80 border-white/10'
+                        : 'bg-[#0B0E14] border-white/[0.08]'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -761,7 +761,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               <button
                 type="button"
                 onClick={onLeaveRoom}
-                className="px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sm font-semibold text-slate-200 cursor-pointer"
+                className="px-4 py-3 rounded-xl bg-[#0B0E14] hover:border-white/25 border border-white/[0.12] text-sm font-semibold text-slate-200 cursor-pointer"
               >
                 Leave
               </button>
@@ -769,12 +769,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                 <button
                   type="button"
                   onClick={onPlayAgain}
-                  className="flex-1 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display font-bold text-sm cursor-pointer"
+                  className="flex-1 py-3 rounded-xl bg-[#E52521] hover:bg-[#f0322e] text-white font-display font-bold text-sm cursor-pointer"
                 >
                   Play Again
                 </button>
               ) : (
-                <div className="flex-1 py-3 rounded-xl bg-slate-900 border border-white/10 text-center text-xs text-slate-300">
+                <div className="flex-1 py-3 rounded-xl bg-[#0B0E14] border border-white/[0.08] text-center text-xs text-slate-300">
                   Waiting for host to deal again...
                 </div>
               )}

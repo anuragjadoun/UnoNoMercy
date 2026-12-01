@@ -5,19 +5,17 @@ import {
   Plus,
   Bot,
   Play,
-  Users,
   Wifi,
   Radio,
   ArrowRight,
   LogOut,
-  RefreshCw,
   Download,
   Share,
   PlusSquare,
   Pencil,
   X,
 } from 'lucide-react';
-import { LobbyPlayer, PublicRoomSummary } from '../types/uno';
+import { LobbyPlayer } from '../types/uno';
 import { InstallOutcome } from '../hooks/useAppInstallAndUpdate';
 import { ANIMAL_MASCOTS, PlayerAvatar } from './PlayerAvatar';
 
@@ -34,7 +32,6 @@ interface LobbyScreenProps {
   isHotspotRoom: boolean;
   isHost: boolean;
   lobbyPlayers: LobbyPlayer[];
-  publicRooms: PublicRoomSummary[];
   connected: boolean;
   joinError: string | null;
   isStandalone: boolean;
@@ -44,7 +41,6 @@ interface LobbyScreenProps {
   onCreateHotspotInvite: () => Promise<string>;
   onAcceptHotspotReply: (replyCode: string) => Promise<void>;
   onJoinHotspotInvite: (inviteCode: string) => Promise<string>;
-  onRefreshRooms: () => void;
   onLeaveRoom: () => void;
   onAddBot: () => void;
   onRemoveBot: (botId: string) => void;
@@ -62,7 +58,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   isHotspotRoom,
   isHost,
   lobbyPlayers,
-  publicRooms,
   connected,
   joinError,
   isStandalone,
@@ -72,7 +67,6 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onCreateHotspotInvite,
   onAcceptHotspotReply,
   onJoinHotspotInvite,
-  onRefreshRooms,
   onLeaveRoom,
   onAddBot,
   onRemoveBot,
@@ -90,7 +84,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
   const [installGuide, setInstallGuide] = useState<'ios' | 'manual' | null>(null);
 
-  // Offline Hotspot handshake states
+  // Mobile Hotspot handshake states
   const [hotspotInviteOut, setHotspotInviteOut] = useState('');
   const [hotspotReplyIn, setHotspotReplyIn] = useState('');
   const [hotspotInviteIn, setHotspotInviteIn] = useState('');
@@ -151,7 +145,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       await onAcceptHotspotReply(hotspotReplyIn);
       setHotspotReplyIn('');
       setHotspotInviteOut('');
-      setHotspotStatus('Friend connected to table!');
+      setHotspotStatus('Friend connected to room!');
     } catch (err) {
       setHotspotStatus(err instanceof Error ? err.message : 'Invalid reply code.');
     } finally {
@@ -186,9 +180,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const renderAvatarPickerModal = () => {
     if (!showAvatarPicker) return null;
     return (
-      <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-slate-950 border border-white/15 rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
+      <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-[#151A24] border border-white/[0.1] rounded-2xl p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="font-display font-extrabold text-lg text-white">
               Choose Your Animal Avatar
             </h2>
@@ -196,13 +190,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               type="button"
               onClick={() => setShowAvatarPicker(false)}
               aria-label="Close"
-              className="w-8 h-8 rounded-lg bg-slate-900 border border-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
+              className="w-9 h-9 rounded-xl bg-[#0B0E14] border border-white/[0.1] flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="grid grid-cols-4 gap-3">
+          <div className="grid grid-cols-4 gap-2.5">
             {ANIMAL_MASCOTS.map((animal, idx) => {
               const selected = idx === avatarIndex;
               return (
@@ -215,8 +209,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   }}
                   className={`flex flex-col items-center gap-1.5 p-2 rounded-xl border transition-transform active:scale-95 cursor-pointer ${
                     selected
-                      ? 'bg-emerald-950/90 border-emerald-400 ring-2 ring-emerald-400/50'
-                      : 'bg-slate-900/80 border-white/10 hover:bg-slate-800'
+                      ? 'bg-[#E52521]/20 border-[#E52521] ring-2 ring-[#E52521]/40'
+                      : 'bg-[#0B0E14] border-white/[0.08] hover:border-white/20'
                   }`}
                 >
                   <PlayerAvatar avatarIndex={idx} size="md" />
@@ -231,7 +225,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   };
 
   const renderAvatarNameCard = (inputId: string) => (
-    <section className="bg-slate-950/85 border border-white/10 rounded-2xl p-4 sm:p-5 space-y-3">
+    <section className="bg-[#151A24] border border-white/[0.08] rounded-2xl p-4 space-y-3">
       <div className="flex items-center justify-between gap-3">
         <label htmlFor={inputId} className="text-xs sm:text-sm font-bold text-slate-200">
           Your Display Name
@@ -239,13 +233,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <button
           type="button"
           onClick={() => setShowAvatarPicker(true)}
-          className="text-xs font-bold text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
+          className="text-xs font-bold text-[#F59E0B] hover:text-[#fbbf24] transition-colors cursor-pointer whitespace-nowrap"
         >
           Change Avatar
         </button>
       </div>
 
-      <div className="flex items-center gap-3.5">
+      <div className="flex items-center gap-3 w-full max-w-full">
         <button
           type="button"
           onClick={() => setShowAvatarPicker(true)}
@@ -253,7 +247,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           className="relative shrink-0 cursor-pointer group"
         >
           <PlayerAvatar avatarIndex={avatarIndex} size="lg" />
-          <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-slate-900 border-2 border-emerald-400 text-emerald-300 flex items-center justify-center group-hover:bg-emerald-500 group-hover:text-slate-950 transition-colors">
+          <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#151A24] border-2 border-[#F59E0B] text-[#F59E0B] flex items-center justify-center group-hover:bg-[#F59E0B] group-hover:text-[#0B0E14] transition-colors">
             <Pencil className="w-3 h-3" />
           </span>
         </button>
@@ -265,51 +259,51 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           value={playerName}
           onChange={(e) => onChangeName(e.target.value)}
           placeholder="Enter your name"
-          className="flex-1 min-w-0 px-4 py-3 rounded-xl bg-slate-900 border border-slate-700 text-white placeholder-slate-500 text-sm font-medium focus:outline-none focus:border-emerald-400"
+          className="flex-1 min-w-0 w-full px-4 py-3 rounded-xl bg-[#0B0E14] border border-white/[0.1] text-white placeholder-slate-500 text-sm font-medium focus:outline-none focus:border-[#F59E0B]"
         />
       </div>
     </section>
   );
 
-  // --- ROOM LOBBY VIEW (WHEN SEATED IN A TABLE) ---
+  // --- ROOM WAITING LOBBY VIEW ---
   if (roomCode) {
     return (
-      <div className="min-h-dvh felt-surface flex flex-col justify-between">
-        <header className="w-full max-w-4xl mx-auto px-4 py-3.5 flex items-center justify-between gap-4 border-b border-white/10">
-          <span className="font-display font-black text-xl tracking-tight text-white whitespace-nowrap shrink-0">
-            NoMercyUno
+      <div className="lobby-scroll obsidian-surface flex flex-col justify-between">
+        <header className="w-full max-w-4xl mx-auto px-4 pb-3 flex items-center justify-between gap-3 border-b border-white/[0.08]">
+          <span className="font-display font-black text-2xl tracking-tight text-white whitespace-nowrap shrink-0">
+            NoMercy<span className="text-[#E52521]">Uno</span>
           </span>
           <button
             type="button"
             onClick={onLeaveRoom}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900/80 border border-white/15 text-xs font-semibold text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#151A24] border border-white/[0.1] text-xs font-semibold text-slate-200 hover:border-white/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            Leave Table
+            Leave Room
           </button>
         </header>
 
-        <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className="lg:col-span-7 space-y-4">
+        <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div className="lg:col-span-7 space-y-4 min-w-0">
             {renderAvatarNameCard('room-display-name')}
 
-            <section className="bg-slate-950/85 border border-white/10 rounded-2xl p-5 space-y-5">
+            <section className="bg-[#151A24] border border-white/[0.08] rounded-2xl p-4 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-emerald-300/80">
-                    {isHotspotRoom ? 'Offline Hotspot Table' : 'Room PIN'}
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#F59E0B]">
+                    {isHotspotRoom ? 'Mobile Hotspot Room' : 'Room PIN'}
                   </p>
-                  <div className="flex flex-wrap items-center gap-2.5 mt-1">
+                  <div className="flex flex-wrap items-center gap-2 mt-1">
                     <span className="font-mono font-bold text-3xl sm:text-4xl tracking-widest text-white tabular-nums">
                       {roomCode}
                     </span>
                     <button
                       type="button"
                       onClick={handleCopyPin}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-white transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B0E14] hover:border-white/25 border border-white/[0.12] text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {copiedPin ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <Check className="w-3.5 h-3.5 text-[#F59E0B]" />
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}
@@ -319,10 +313,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       <button
                         type="button"
                         onClick={handleCopyInviteLink}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-semibold text-white transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0B0E14] hover:border-white/25 border border-white/[0.12] text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
                         {copiedInvite ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <Check className="w-3.5 h-3.5 text-[#F59E0B]" />
                         ) : (
                           <Share className="w-3.5 h-3.5" />
                         )}
@@ -331,8 +325,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     )}
                   </div>
                 </div>
-                <div className="text-right">
-                  <p className="text-xs text-slate-400">Players Seated</p>
+                <div className="text-right shrink-0">
+                  <p className="text-xs text-slate-400">Players</p>
                   <p className="font-mono font-bold text-lg text-white tabular-nums">
                     {lobbyPlayers.length} / 8
                   </p>
@@ -340,37 +334,37 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               </div>
 
               {isHotspotRoom && isHost && (
-                <div className="p-4 rounded-xl bg-slate-900/90 border border-amber-400/30 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold text-amber-300">
+                <div className="p-3.5 rounded-xl bg-[#0B0E14] border border-[#F59E0B]/30 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#F59E0B]">
                       Connect a Friend on Mobile Hotspot
                     </p>
                     <button
                       type="button"
                       onClick={handleGenerateHotspotInvite}
                       disabled={hotspotBusy || lobbyPlayers.length >= 8}
-                      className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-50"
+                      className="px-3 py-1.5 rounded-lg bg-[#F59E0B] hover:bg-[#fbbf24] text-[#0B0E14] font-bold text-xs cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
                     >
                       Generate Invite Code
                     </button>
                   </div>
 
                   {hotspotInviteOut && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       <p className="text-[11px] text-slate-300">
                         1. Copy and send this Invite Code to your friend:
                       </p>
-                      <div className="flex gap-2">
+                      <div className="flex items-center gap-2 w-full max-w-full">
                         <input
                           type="text"
                           readOnly
                           value={hotspotInviteOut}
-                          className="flex-1 px-2.5 py-2 rounded-lg bg-slate-950 border border-white/15 font-mono text-[11px] text-emerald-300"
+                          className="flex-1 min-w-0 w-full px-2.5 py-2 rounded-lg bg-[#151A24] border border-white/10 font-mono text-[11px] text-[#F59E0B]"
                         />
                         <button
                           type="button"
                           onClick={() => copyText(hotspotInviteOut)}
-                          className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white cursor-pointer"
+                          className="px-3 py-2 rounded-lg bg-[#151A24] border border-white/15 text-xs font-semibold text-white cursor-pointer shrink-0 whitespace-nowrap"
                         >
                           Copy
                         </button>
@@ -378,19 +372,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       <p className="text-[11px] text-slate-300 pt-1">
                         2. Paste your friend&apos;s Reply Code below:
                       </p>
-                      <div className="flex gap-2">
+                      <div className="flex items-center gap-2 w-full max-w-full">
                         <input
                           type="text"
                           value={hotspotReplyIn}
                           onChange={(e) => setHotspotReplyIn(e.target.value)}
                           placeholder="Paste friend reply code..."
-                          className="flex-1 px-2.5 py-2 rounded-lg bg-slate-950 border border-white/15 font-mono text-[11px] text-white"
+                          className="flex-1 min-w-0 w-full px-2.5 py-2 rounded-lg bg-[#151A24] border border-white/10 font-mono text-[11px] text-white"
                         />
                         <button
                           type="button"
                           onClick={handleConnectHotspotFriend}
                           disabled={hotspotBusy || !hotspotReplyIn.trim()}
-                          className="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-50"
+                          className="px-3 py-2 rounded-lg bg-[#E52521] hover:bg-[#f0322e] text-white font-bold text-xs cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
                         >
                           Connect
                         </button>
@@ -399,7 +393,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   )}
 
                   {hotspotStatus && (
-                    <p className="text-xs text-emerald-300 font-medium">{hotspotStatus}</p>
+                    <p className="text-xs text-[#F59E0B] font-medium">{hotspotStatus}</p>
                   )}
                 </div>
               )}
@@ -408,7 +402,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 {lobbyPlayers.map((p) => (
                   <div
                     key={p.id}
-                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-slate-900/90 border border-white/10"
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-[#0B0E14] border border-white/[0.08]"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <PlayerAvatar avatarIndex={p.avatarIndex} size="sm" />
@@ -420,7 +414,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         <button
                           type="button"
                           onClick={() => onRemoveBot(p.id)}
-                          className="px-2 py-1 rounded bg-slate-800 hover:bg-red-950/70 text-slate-300 hover:text-red-300 transition-colors cursor-pointer"
+                          className="px-2 py-1 rounded bg-[#151A24] border border-white/10 hover:text-red-300 text-slate-300 transition-colors cursor-pointer"
                         >
                           Remove
                         </button>
@@ -431,12 +425,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               </div>
 
               {isHost ? (
-                <div className="flex flex-wrap items-center gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
                   <button
                     type="button"
                     onClick={onAddBot}
                     disabled={lobbyPlayers.length >= 8}
-                    className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-sm font-semibold text-slate-100 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#0B0E14] hover:border-white/25 border border-white/[0.12] text-sm font-semibold text-slate-100 disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Bot className="w-4 h-4" />
                     Add Bot
@@ -445,21 +439,21 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     type="button"
                     onClick={onStartGame}
                     disabled={lobbyPlayers.length < 2}
-                    className="flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display font-bold text-base disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    className="flex-1 min-w-[160px] inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#E52521] hover:bg-[#f0322e] active:scale-[0.98] text-white font-display font-bold text-base disabled:opacity-45 disabled:cursor-not-allowed transition-all cursor-pointer whitespace-nowrap"
                   >
                     <Play className="w-4 h-4 fill-current" />
                     Start Match ({lobbyPlayers.length} Players)
                   </button>
                 </div>
               ) : (
-                <div className="px-4 py-3 rounded-xl bg-slate-900/70 border border-white/10 text-sm text-slate-300 text-center">
-                  Connected to table {roomCode}. Waiting for host to deal cards...
+                <div className="px-4 py-3 rounded-xl bg-[#0B0E14] border border-white/[0.08] text-sm text-slate-300 text-center">
+                  Connected to room {roomCode}. Waiting for host to deal cards...
                 </div>
               )}
             </section>
           </div>
 
-          <aside className="lg:col-span-5 bg-slate-950/75 border border-white/10 rounded-2xl p-5 space-y-3">
+          <aside className="lg:col-span-5 bg-[#151A24] border border-white/[0.08] rounded-2xl p-4 space-y-3 min-w-0">
             <h2 className="font-display font-bold text-base text-white">NoMercyUno Rules</h2>
             <ul className="space-y-2 text-xs sm:text-sm text-slate-300 leading-relaxed">
               <li>1. 168-card deck, 7 starting cards each.</li>
@@ -472,7 +466,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </aside>
         </main>
 
-        <footer className="w-full py-2 text-center text-[10px] text-slate-400/55">
+        <footer className="w-full py-2 text-center text-[10px] text-slate-500">
           developed and designed by Anurag jadoun
         </footer>
 
@@ -481,32 +475,32 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     );
   }
 
-  // --- HOME LOBBY VIEW ---
+  // --- HOME LOBBY VIEW (SCROLLABLE, ZERO OVERFLOW, STRICTLY 2 MODES) ---
   return (
-    <div className="min-h-dvh felt-surface flex flex-col justify-between">
-      {/* Minimal Header: ONLY NoMercyUno brand on the top-left */}
-      <header className="w-full max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between gap-4 border-b border-white/10">
+    <div className="lobby-scroll obsidian-surface flex flex-col justify-between">
+      {/* Top-Left Header: ONLY NoMercyUno */}
+      <header className="w-full max-w-4xl mx-auto px-4 pb-3 flex items-center justify-between gap-3 border-b border-white/[0.08]">
         <span className="font-display font-black text-2xl tracking-tight text-white whitespace-nowrap shrink-0">
-          NoMercyUno
+          NoMercy<span className="text-[#E52521]">Uno</span>
         </span>
-        <div className="flex items-center gap-2 text-xs text-slate-300 whitespace-nowrap shrink-0">
-          <Wifi className={`w-3.5 h-3.5 ${connected ? 'text-emerald-400' : 'text-amber-400'}`} />
-          <span>{connected ? 'Connected' : 'Connecting...'}</span>
+        <div className="flex items-center gap-1.5 text-xs text-slate-300 whitespace-nowrap shrink-0">
+          <Wifi className={`w-3.5 h-3.5 ${connected ? 'text-[#F59E0B]' : 'text-slate-500'}`} />
+          <span>{connected ? 'Wi-Fi Ready' : 'Connecting...'}</span>
         </div>
       </header>
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 py-5 sm:py-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 space-y-4">
-          {/* Install App Card (auto-hides when already installed in standalone mode) */}
+      <main className="flex-1 w-full max-w-4xl mx-auto px-4 py-5 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <div className="lg:col-span-7 space-y-4 min-w-0">
+          {/* Install App Card (auto-hides in standalone mode) */}
           {!isStandalone && (
-            <section className="bg-slate-950/85 border border-emerald-400/25 rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs sm:text-sm font-medium text-slate-200">
+            <section className="bg-[#151A24] border border-white/[0.08] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs sm:text-sm font-medium text-slate-200 flex-1 min-w-[180px]">
                 Add NoMercyUno to your home screen for full-screen play
               </p>
               <button
                 type="button"
                 onClick={handleInstallClick}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display font-bold text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] active:scale-[0.98] text-[#0B0E14] font-display font-bold text-sm transition-all cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Download className="w-4 h-4" />
                 Install App
@@ -514,234 +508,180 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </section>
           )}
 
-          {/* Avatar + Display Name Card */}
+          {/* Player Card (Avatar + Display Name + Change Avatar) */}
           {renderAvatarNameCard('home-display-name')}
 
-          {/* Connection Mode Card */}
-          <section className="bg-slate-950/85 border border-white/10 rounded-2xl p-5 sm:p-6 space-y-5">
+          {/* Strictly 2 Connection Modes Card */}
+          <section className="bg-[#151A24] border border-white/[0.08] rounded-2xl p-4 space-y-4">
             <div className="space-y-3">
               <h2 className="font-display font-bold text-base text-white">Connection Mode</h2>
 
-              {/* Segmented Toggle: Quick PIN | Offline Hotspot */}
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-900 border border-white/10">
+              {/* Segmented Toggle: Same Wi-Fi | Mobile Hotspot */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#0B0E14] border border-white/[0.08]">
                 <button
                   type="button"
                   onClick={() => onChangeConnectionMode('quick_pin')}
-                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`flex items-center justify-center gap-2 py-2.5 px-2.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     connectionMode === 'quick_pin'
-                      ? 'bg-emerald-500 text-slate-950'
+                      ? 'bg-[#E52521] text-white'
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   <Wifi className="w-4 h-4 shrink-0" />
-                  <span>Quick PIN</span>
+                  <span>Same Wi-Fi</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onChangeConnectionMode('offline_hotspot')}
-                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`flex items-center justify-center gap-2 py-2.5 px-2.5 rounded-lg text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap ${
                     connectionMode === 'offline_hotspot'
-                      ? 'bg-amber-400 text-slate-950'
+                      ? 'bg-[#F59E0B] text-[#0B0E14]'
                       : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   <Radio className="w-4 h-4 shrink-0" />
-                  <span>Offline Hotspot</span>
+                  <span>Mobile Hotspot</span>
                 </button>
               </div>
 
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
                 {connectionMode === 'quick_pin'
-                  ? "Host a table to get a 4-digit Room PIN, or enter a friend's PIN to jump straight into the match."
-                  : 'Turn on one Mobile Hotspot and connect friends directly with zero internet or mobile data.'}
+                  ? 'Everyone connected to the same Wi-Fi can host or join with a 4-digit PIN.'
+                  : "Turn on your phone's Hotspot, let friends connect to it, and play directly without internet."}
               </p>
             </div>
 
             {connectionMode === 'quick_pin' ? (
-              <>
+              <div className="space-y-4">
                 <button
                   type="button"
                   onClick={onCreateRoom}
                   disabled={!connected}
-                  className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display font-extrabold text-base disabled:opacity-45 transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#E52521] hover:bg-[#f0322e] active:scale-[0.98] text-white font-display font-extrabold text-base disabled:opacity-45 transition-all cursor-pointer"
                 >
                   <Plus className="w-5 h-5" />
-                  Create Table (Host)
+                  Create Room (Host)
                 </button>
 
-                <div className="relative flex items-center justify-center">
-                  <div className="w-full border-t border-white/10" />
-                  <span className="px-3 bg-slate-950 text-xs font-medium text-slate-400 whitespace-nowrap">
-                    or join a friend&apos;s table
-                  </span>
-                  <div className="w-full border-t border-white/10" />
-                </div>
-
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (joinPinInput.trim().length === 4) {
-                      onJoinRoom(joinPinInput.trim());
-                    }
-                  }}
-                  className="flex items-stretch gap-2.5"
-                >
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={4}
-                    value={joinPinInput}
-                    onChange={(e) => setJoinPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="4-digit PIN"
-                    aria-label="4-digit Room PIN"
-                    className="flex-1 px-4 py-3 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono font-bold text-center text-lg tracking-widest placeholder-slate-600 focus:outline-none focus:border-emerald-400"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!connected || joinPinInput.trim().length !== 4}
-                    className="inline-flex items-center justify-center gap-1.5 px-6 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-display font-bold text-sm disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
+                <div className="space-y-2">
+                  <label
+                    htmlFor="join-pin-input"
+                    className="block text-xs font-semibold text-slate-400"
                   >
-                    Join
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </form>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={onCreateRoom}
-                  className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-extrabold text-base transition-colors cursor-pointer"
-                >
-                  <Plus className="w-5 h-5" />
-                  Create Table (Host)
-                </button>
-
-                <div className="relative flex items-center justify-center">
-                  <div className="w-full border-t border-white/10" />
-                  <span className="px-3 bg-slate-950 text-xs font-medium text-slate-400 whitespace-nowrap">
-                    or join a friend&apos;s table
-                  </span>
-                  <div className="w-full border-t border-white/10" />
-                </div>
-
-                <form onSubmit={handleJoinHotspotSubmit} className="space-y-2.5">
-                  <div className="flex items-stretch gap-2">
+                    Join with PIN
+                  </label>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (joinPinInput.trim().length === 4) {
+                        onJoinRoom(joinPinInput.trim());
+                      }
+                    }}
+                    className="flex items-center gap-2 w-full max-w-full"
+                  >
                     <input
+                      id="join-pin-input"
                       type="text"
-                      value={hotspotInviteIn}
-                      onChange={(e) => setHotspotInviteIn(e.target.value)}
-                      placeholder="Paste Host Invite Code"
-                      aria-label="Host Invite Code"
-                      className="flex-1 px-3.5 py-3 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono text-xs placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={joinPinInput}
+                      onChange={(e) => setJoinPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="4-digit PIN"
+                      aria-label="4-digit Room PIN"
+                      className="flex-1 min-w-0 w-full px-3.5 py-3 rounded-xl bg-[#0B0E14] border border-white/[0.12] text-white font-mono font-bold text-center text-lg tracking-widest placeholder-slate-500 focus:outline-none focus:border-[#F59E0B]"
                     />
                     <button
                       type="submit"
-                      disabled={hotspotBusy || !hotspotInviteIn.trim()}
-                      className="inline-flex items-center justify-center gap-1.5 px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-display font-bold text-sm disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
+                      disabled={!connected || joinPinInput.trim().length !== 4}
+                      className="shrink-0 min-h-[48px] inline-flex items-center justify-center gap-1.5 px-5 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] active:scale-[0.98] text-[#0B0E14] font-display font-extrabold text-sm disabled:opacity-45 transition-all cursor-pointer whitespace-nowrap"
                     >
                       Join
                       <ArrowRight className="w-4 h-4" />
                     </button>
-                  </div>
+                  </form>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <button
+                  type="button"
+                  onClick={onCreateRoom}
+                  className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] active:scale-[0.98] text-[#0B0E14] font-display font-extrabold text-base transition-all cursor-pointer"
+                >
+                  <Plus className="w-5 h-5" />
+                  Create Room (Host)
+                </button>
 
-                  {hotspotReplyOut && (
-                    <div className="p-3 rounded-xl bg-slate-900 border border-emerald-400/30 space-y-2">
-                      <p className="text-xs font-semibold text-emerald-300">
-                        Copy this Reply Code and send it back to the Host:
-                      </p>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          readOnly
-                          value={hotspotReplyOut}
-                          className="flex-1 px-2.5 py-2 rounded-lg bg-slate-950 border border-white/15 font-mono text-[11px] text-white"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => copyText(hotspotReplyOut)}
-                          className="px-3 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
-                        >
-                          Copy
-                        </button>
-                      </div>
+                <div className="space-y-2">
+                  <label
+                    htmlFor="hotspot-invite-input"
+                    className="block text-xs font-semibold text-slate-400"
+                  >
+                    Join with Invite Code
+                  </label>
+                  <form onSubmit={handleJoinHotspotSubmit} className="space-y-2.5">
+                    <div className="flex items-center gap-2 w-full max-w-full">
+                      <input
+                        id="hotspot-invite-input"
+                        type="text"
+                        value={hotspotInviteIn}
+                        onChange={(e) => setHotspotInviteIn(e.target.value)}
+                        placeholder="Paste Host Invite Code"
+                        aria-label="Host Invite Code"
+                        className="flex-1 min-w-0 w-full px-3.5 py-3 rounded-xl bg-[#0B0E14] border border-white/[0.12] text-white font-mono text-xs placeholder-slate-500 focus:outline-none focus:border-[#F59E0B]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={hotspotBusy || !hotspotInviteIn.trim()}
+                        className="shrink-0 min-h-[44px] inline-flex items-center justify-center gap-1.5 px-5 py-3 rounded-xl bg-[#E52521] hover:bg-[#f0322e] active:scale-[0.98] text-white font-display font-extrabold text-sm disabled:opacity-45 transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        Join
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
                     </div>
-                  )}
 
-                  {hotspotStatus && (
-                    <p className="text-xs text-amber-300 font-medium">{hotspotStatus}</p>
-                  )}
-                </form>
-              </>
-            )}
+                    {hotspotReplyOut && (
+                      <div className="p-3 rounded-xl bg-[#0B0E14] border border-[#F59E0B]/30 space-y-2">
+                        <p className="text-xs font-semibold text-[#F59E0B]">
+                          Copy this Reply Code and send it back to the Host:
+                        </p>
+                        <div className="flex items-center gap-2 w-full max-w-full">
+                          <input
+                            type="text"
+                            readOnly
+                            value={hotspotReplyOut}
+                            className="flex-1 min-w-0 w-full px-2.5 py-2 rounded-lg bg-[#151A24] border border-white/10 font-mono text-[11px] text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => copyText(hotspotReplyOut)}
+                            className="shrink-0 px-3 py-2 rounded-lg bg-[#F59E0B] hover:bg-[#fbbf24] text-[#0B0E14] font-bold text-xs cursor-pointer whitespace-nowrap"
+                          >
+                            Copy
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
-            {joinError && (
-              <div className="px-4 py-2.5 rounded-xl bg-red-950/70 border border-red-500/40 text-sm text-red-200">
-                {joinError}
+                    {hotspotStatus && (
+                      <p className="text-xs text-[#F59E0B] font-medium">{hotspotStatus}</p>
+                    )}
+                  </form>
+                </div>
               </div>
             )}
 
-            {connectionMode === 'quick_pin' && (
-              <div className="pt-2 border-t border-white/10">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-                    <Users className="w-4 h-4 text-emerald-400" />
-                    <span>Open Friend Tables</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onRefreshRooms}
-                    className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white transition-colors cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    Refresh
-                  </button>
-                </div>
-
-                {publicRooms.length === 0 ? (
-                  <p className="text-sm text-slate-400 py-2">
-                    No open tables right now. Create a table to get your 4-digit PIN.
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {publicRooms.map((room) => (
-                      <div
-                        key={room.code}
-                        className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-slate-900/90 border border-white/10"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-sm text-emerald-300">
-                              PIN {room.code}
-                            </span>
-                            <span className="text-slate-600">·</span>
-                            <span className="text-sm font-medium text-white truncate">
-                              {room.hostName}&apos;s Table
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-400 tabular-nums">
-                            {room.playerCount}/{room.maxPlayers} players
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onJoinRoom(room.code)}
-                          className="px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-bold text-emerald-300 transition-colors cursor-pointer shrink-0"
-                        >
-                          Join
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+            {joinError && (
+              <div className="px-4 py-2.5 rounded-xl bg-[#E52521]/15 border border-[#E52521]/40 text-sm text-red-200">
+                {joinError}
               </div>
             )}
           </section>
         </div>
 
-        <aside className="lg:col-span-5 bg-slate-950/75 border border-white/10 rounded-2xl p-5 sm:p-6 space-y-4">
+        <aside className="lg:col-span-5 bg-[#151A24] border border-white/[0.08] rounded-2xl p-4 space-y-3 min-w-0">
           <h2 className="font-display font-bold text-lg text-white">NoMercyUno Rules</h2>
-          <div className="space-y-3 text-sm text-slate-300 leading-relaxed">
+          <div className="space-y-2.5 text-sm text-slate-300 leading-relaxed">
             <p>
               <strong className="text-white">Mercy Knockout:</strong> Reach 25+ cards and you are knocked out immediately. Win by emptying your hand or being the last survivor.
             </p>
@@ -758,15 +698,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </aside>
       </main>
 
-      <footer className="w-full py-2 text-center text-[10px] text-slate-400/55">
+      <footer className="w-full py-3 text-center text-[10px] text-slate-500">
         developed and designed by Anurag jadoun
       </footer>
 
       {renderAvatarPickerModal()}
 
       {installGuide && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-slate-950 border border-white/15 rounded-2xl p-6 space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-[#151A24] border border-white/[0.1] rounded-2xl p-5 space-y-4">
             <div className="flex items-center justify-between gap-3">
               <h2 className="font-display font-extrabold text-lg text-white">
                 Install NoMercyUno
@@ -775,7 +715,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 type="button"
                 onClick={() => setInstallGuide(null)}
                 aria-label="Close"
-                className="w-8 h-8 rounded-lg bg-slate-900 border border-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
+                className="w-8 h-8 rounded-lg bg-[#0B0E14] border border-white/10 flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -787,16 +727,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   Tap the <strong>Share</strong> icon at the bottom, then tap{' '}
                   <strong>&apos;Add to Home Screen&apos;</strong>.
                 </p>
-                <div className="flex items-center justify-center gap-4 py-3 px-4 rounded-xl bg-slate-900 border border-white/10">
+                <div className="flex items-center justify-center gap-4 py-3 px-4 rounded-xl bg-[#0B0E14] border border-white/10">
                   <div className="flex flex-col items-center gap-1 text-xs text-slate-300">
-                    <span className="w-10 h-10 rounded-xl bg-slate-800 border border-white/15 flex items-center justify-center text-sky-400">
+                    <span className="w-10 h-10 rounded-xl bg-[#151A24] border border-white/15 flex items-center justify-center text-sky-400">
                       <Share className="w-5 h-5" />
                     </span>
                     <span>1. Share</span>
                   </div>
                   <ArrowRight className="w-4 h-4 text-slate-500" />
                   <div className="flex flex-col items-center gap-1 text-xs text-slate-300">
-                    <span className="w-10 h-10 rounded-xl bg-slate-800 border border-white/15 flex items-center justify-center text-emerald-400">
+                    <span className="w-10 h-10 rounded-xl bg-[#151A24] border border-white/15 flex items-center justify-center text-[#F59E0B]">
                       <PlusSquare className="w-5 h-5" />
                     </span>
                     <span>2. Add to Home</span>
@@ -813,7 +753,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             <button
               type="button"
               onClick={() => setInstallGuide(null)}
-              className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-display font-bold text-sm cursor-pointer"
+              className="w-full py-2.5 rounded-xl bg-[#E52521] hover:bg-[#f0322e] text-white font-display font-bold text-sm cursor-pointer"
             >
               Got It
             </button>
