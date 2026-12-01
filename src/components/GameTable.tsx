@@ -201,8 +201,13 @@ export const GameTable: React.FC<GameTableProps> = ({
         return;
       }
 
-      // If it's a 7 card and won't empty my hand, prompt player to pick swap target if >= 2 opponents
-      if (card.value === '7' && myHand.length > 1 && activeOpponents.length >= 2) {
+      // If it's a 7 card (and 0 & 7 Bonus Rules is ON) and won't empty my hand, prompt player to pick swap target
+      if (
+        state.bonusZeroSevenEnabled &&
+        card.value === '7' &&
+        myHand.length > 1 &&
+        activeOpponents.length >= 2
+      ) {
         setPendingSwapCard(card);
         return;
       }
@@ -213,7 +218,9 @@ export const GameTable: React.FC<GameTableProps> = ({
       }
 
       const autoSwapTarget =
-        card.value === '7' && activeOpponents.length === 1 ? activeOpponents[0].id : undefined;
+        state.bonusZeroSevenEnabled && card.value === '7' && activeOpponents.length === 1
+          ? activeOpponents[0].id
+          : undefined;
       onPlayCard(card.id, undefined, autoSwapTarget);
     },
     [
@@ -222,6 +229,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       state.activeColor,
       state.pendingDrawCount,
       state.pendingDrawMinValue,
+      state.bonusZeroSevenEnabled,
       me?.finished,
       me?.eliminated,
       isMyTurn,
@@ -285,6 +293,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         setComboHighlightIds([]);
 
         if (
+          state.bonusZeroSevenEnabled &&
           card.value === '7' &&
           myHand.length > matching.length &&
           activeOpponents.length >= 2
@@ -295,6 +304,7 @@ export const GameTable: React.FC<GameTableProps> = ({
         }
 
         const autoSwapTarget =
+          state.bonusZeroSevenEnabled &&
           card.value === '7' &&
           myHand.length > matching.length &&
           activeOpponents.length === 1
@@ -310,6 +320,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       state.activeColor,
       state.pendingDrawCount,
       state.pendingDrawMinValue,
+      state.bonusZeroSevenEnabled,
       me?.finished,
       me?.eliminated,
       isMyTurn,

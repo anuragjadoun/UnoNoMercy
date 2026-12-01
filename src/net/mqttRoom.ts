@@ -22,7 +22,7 @@ export interface RoomClientCallbacks {
   onPeerNameUpdated: (peerId: string, name: string) => void;
   onPeerAvatarUpdated: (peerId: string, avatarIndex: number) => void;
   onPeerLeft: (peerId: string) => void;
-  onLobbySync: (players: LobbyPlayer[]) => void;
+  onLobbySync: (players: LobbyPlayer[], bonusZeroSevenEnabled?: boolean) => void;
   onStateSync: (state: GameState) => void;
   onClientAction: (action: ClientAction) => void;
   onActionError: (message: string) => void;
@@ -115,6 +115,7 @@ export class MqttRoomClient {
 
   private lobbyBroadcastTimer: number | null = null;
   private latestLobbyPlayers: LobbyPlayer[] = [];
+  private latestBonusZeroSevenEnabled = true;
   private latestGameState: GameState | null = null;
   private txSeq = 0;
   private lastHostSeq = -1;
@@ -341,6 +342,7 @@ export class MqttRoomClient {
       hostId: this.myPeerId,
       status: 'lobby',
       players: this.latestLobbyPlayers,
+      bonusZeroSevenEnabled: this.latestBonusZeroSevenEnabled,
     });
   }
 
@@ -545,11 +547,20 @@ export class MqttRoomClient {
     });
   }
 
-  public broadcastLobby(players: LobbyPlayer[]) {
+  public broadcastLobby(players: LobbyPlayer[], bonusZeroSevenEnabled?: boolean) {
     if (!this.isHost) return;
     this.latestLobbyPlayers = players;
+    if (typeof bonusZeroSevenEnabled === 'boolean') {
+      this.latestBonusZeroSevenEnabled = bonusZeroSevenEnabled;
+    }
     if (this.isOfflineHotspot) {
-      this.broadcastToHotspotPeers({ type: 'ROOM_STATE', hostId: this.myPeerId, status: 'lobby', players });
+      this.broadcastToHotspotPeers({
+        type: 'ROOM_STATE',
+        hostId: this.myPeerId,
+        status: 'lobby',
+        players,
+        bonusZeroSevenEnabled: this.latestBonusZeroSevenEnabled,
+      });
       return;
     }
     this.publishLobbyState();
@@ -729,7 +740,9 @@ export class MqttRoomClient {
         this.clearJoinTimers();
         this.callbacks.onRoomJoined(this.roomCode, this.myPeerId, hostId, hostName);
       }
-      this.callbacks.onLobbySync(players);
+      const bonusFlag =
+        typeof msg.bonusZeroSevenEnabled === 'boolean' ? msg.bonusZeroSevenEnabled : undefined;
+      this.callbacks.onLobbySync(players, bonusFlag);
       return;
     }
 

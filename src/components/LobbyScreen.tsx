@@ -36,6 +36,8 @@ interface LobbyScreenProps {
   isHotspotRoom: boolean;
   isHost: boolean;
   lobbyPlayers: LobbyPlayer[];
+  bonusZeroSevenEnabled: boolean;
+  onToggleBonusZeroSeven: () => void;
   connectionStatus: ConnectionStatus;
   isCreatingRoom: boolean;
   isJoining: boolean;
@@ -82,6 +84,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   isHotspotRoom,
   isHost,
   lobbyPlayers,
+  bonusZeroSevenEnabled,
+  onToggleBonusZeroSeven,
   connectionStatus,
   isCreatingRoom,
   isJoining,
@@ -571,6 +575,47 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 ))}
               </div>
 
+              {/* 0 & 7 Bonus Rules Toggle (Host) / Read-Only Status (Guests) */}
+              <div className="p-3.5 rounded-xl bg-[#0B0E14] border border-white/[0.08] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-white">0 &amp; 7 Bonus Rules</p>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    0 passes all hands • 7 swaps hands with a player
+                  </p>
+                </div>
+
+                {isHost ? (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={bonusZeroSevenEnabled}
+                    aria-label="Toggle 0 and 7 Bonus Rules"
+                    onClick={onToggleBonusZeroSeven}
+                    className={`relative shrink-0 inline-flex items-center w-14 h-8 rounded-full transition-colors cursor-pointer border ${
+                      bonusZeroSevenEnabled
+                        ? 'bg-[#F59E0B] border-[#fbbf24]'
+                        : 'bg-[#151A24] border-white/20'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+                        bonusZeroSevenEnabled ? 'translate-x-7' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                ) : (
+                  <span
+                    className={`shrink-0 px-2.5 py-1 rounded-lg font-mono text-xs font-bold border ${
+                      bonusZeroSevenEnabled
+                        ? 'bg-[#F59E0B]/15 border-[#F59E0B]/40 text-[#F59E0B]'
+                        : 'bg-[#151A24] border-white/15 text-slate-300'
+                    }`}
+                  >
+                    0 &amp; 7 Bonus Rules: {bonusZeroSevenEnabled ? 'ON' : 'OFF'}
+                  </span>
+                )}
+              </div>
+
               {isHost ? (
                 <div className="flex flex-wrap items-center gap-2.5 pt-1">
                   <button
@@ -600,16 +645,102 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </section>
           </div>
 
-          <aside className="lg:col-span-5 bg-[#151A24] border border-white/[0.08] rounded-2xl p-4 space-y-3 min-w-0">
-            <h2 className="font-display font-bold text-base text-white">NoMercyUno Rules</h2>
-            <ul className="space-y-2 text-xs sm:text-sm text-slate-300 leading-relaxed">
-              <li>1. 168-card deck, 7 starting cards each.</li>
-              <li>2. Stack +2, +4, +6, +10 with equal or higher draw cards.</li>
-              <li>3. Draw until playable when no card in hand matches.</li>
-              <li>4. Reach 25+ cards and you are knocked out immediately.</li>
-              <li>5. 0 rotates all hands; 7 swaps hands with any player.</li>
-              <li>6. Tap UNO before dropping to 1 card; forget and opponents hit CAUGHT for +5.</li>
-            </ul>
+          <aside className="lg:col-span-5 bg-[#151A24] border border-white/[0.08] rounded-2xl p-4 space-y-4 min-w-0">
+            <h2 className="font-display font-bold text-lg text-white">NoMercyUno Rules</h2>
+
+            <div className="space-y-4 text-xs sm:text-sm text-slate-300 leading-relaxed">
+              <div className="space-y-1.5">
+                <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#F59E0B]">
+                  1. Setup &amp; How to Win
+                </h3>
+                <ul className="space-y-1.5">
+                  <li>
+                    <strong className="text-white">Starting Hand:</strong> Every player starts with{' '}
+                    <strong className="text-white">7 cards</strong>.
+                  </li>
+                  <li>
+                    <strong className="text-white">2 Ways to Win:</strong> Win either by{' '}
+                    <strong className="text-white">emptying all your cards first</strong>, OR by being the{' '}
+                    <strong className="text-white">last player surviving</strong> after everyone else gets knocked out.
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
+                <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#F59E0B]">
+                  2. Core No Mercy Rules
+                </h3>
+                <ul className="space-y-1.5">
+                  <li>
+                    <strong className="text-white">Mercy Knockout (25-Card Limit):</strong> If you ever hold{' '}
+                    <strong className="text-white">25 or more cards</strong> in your hand at any time, you are{' '}
+                    <strong className="text-white">immediately eliminated</strong> from the game!
+                  </li>
+                  <li>
+                    <strong className="text-white">Draw Stacking (+2, +4, +6, +10):</strong> If someone plays a Draw card on you, you can stack another Draw card of{' '}
+                    <strong className="text-white">equal or higher value</strong> on top to pass the combined total to the next player. Whoever cannot stack must draw all accumulated cards and lose their turn.
+                  </li>
+                  <li>
+                    <strong className="text-white">Draw Until You Can Play:</strong> If you have no matching card on your turn, keep drawing cards one by one from the deck until you get a playable card (or reach 25 cards and get knocked out).
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
+                <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#F59E0B]">
+                  3. Special &amp; Wild Power Cards
+                </h3>
+                <ul className="space-y-1.5">
+                  <li>
+                    <strong className="text-white">Discard All (Colored):</strong> Play this card and throw away{' '}
+                    <strong className="text-white">every card of that same color</strong> from your hand all at once.
+                  </li>
+                  <li>
+                    <strong className="text-white">Skip Everyone (Colored):</strong> Skips every other player at the table so you immediately get{' '}
+                    <strong className="text-white">another turn</strong>.
+                  </li>
+                  <li>
+                    <strong className="text-white">Wild Draw 6 (Black):</strong> Pick any color and force the next player to draw{' '}
+                    <strong className="text-white">6 cards</strong> (can only be stacked with +6 or +10).
+                  </li>
+                  <li>
+                    <strong className="text-white">Wild Draw 10 (Black):</strong> Pick any color and force the next player to draw{' '}
+                    <strong className="text-white">10 cards</strong> (can only be stacked with another +10).
+                  </li>
+                  <li>
+                    <strong className="text-white">Wild Reverse Draw 4 (Black):</strong> Reverses play direction, lets you pick a color, and gives{' '}
+                    <strong className="text-white">+4 cards</strong> to the next player in the new direction.{' '}
+                    <em className="text-slate-200">(In a 2-player game, the +4 bounces right back onto you unless you stack!)</em>
+                  </li>
+                  <li>
+                    <strong className="text-white">Wild Color Roulette (Black):</strong> Cannot be stacked! The next player chooses a color, then flips cards one by one from the deck until they reveal a card of that color (Wilds don&apos;t count)—and must add{' '}
+                    <strong className="text-white">all flipped cards</strong> to their hand.
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
+                <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#F59E0B]">
+                  4. Custom Table Controls &amp; Optional Bonus Rules
+                </h3>
+                <ul className="space-y-1.5">
+                  <li>
+                    <strong className="text-white">Combo Multi-Play (Long Press):</strong> Hold down any playable normal number card (0–9) to throw all identical copies (same color + same number) together in one move.
+                  </li>
+                  <li>
+                    <strong className="text-white">UNO &amp; CAUGHT Rule:</strong> Tap{' '}
+                    <strong className="text-white">UNO</strong> right before dropping to 1 card. If you forget, the{' '}
+                    <strong className="text-white">CAUGHT</strong> button flashes{' '}
+                    <strong className="text-red-400">RED</strong> for opponents—whoever gets caught draws{' '}
+                    <strong className="text-white">+5 penalty cards</strong> (applies to the latest player who forgot).
+                  </li>
+                  <li>
+                    <strong className="text-white">0 &amp; 7 Bonus Rules (Optional — Host Toggle):</strong> When turned{' '}
+                    <strong className="text-white">ON</strong> in the lobby, playing <strong className="text-white">0</strong> passes everyone&apos;s cards to the next player, and playing <strong className="text-white">7</strong> lets you swap hands with any player you choose. When <strong className="text-white">OFF</strong>, they act like normal numbers.
+                  </li>
+                </ul>
+              </div>
+            </div>
           </aside>
         </main>
 
@@ -833,21 +964,101 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </section>
         </div>
 
-        <aside className="lg:col-span-5 bg-[#151A24] border border-white/[0.08] rounded-2xl p-4 space-y-3 min-w-0">
+        <aside className="lg:col-span-5 bg-[#151A24] border border-white/[0.08] rounded-2xl p-4 space-y-4 min-w-0">
           <h2 className="font-display font-bold text-lg text-white">NoMercyUno Rules</h2>
-          <div className="space-y-2.5 text-sm text-slate-300 leading-relaxed">
-            <p>
-              <strong className="text-white">Mercy Knockout:</strong> Reach 25+ cards and you are knocked out immediately. Win by emptying your hand or being the last survivor.
-            </p>
-            <p>
-              <strong className="text-white">Stackable Draws:</strong> Stack +2, +4, +6, or +10 with equal or higher draw cards. Wild Reverse +4 rebounds in 2-player games.
-            </p>
-            <p>
-              <strong className="text-white">Combo Multi-Play:</strong> Hold any playable number card (0–9) to throw all identical copies together in one move.
-            </p>
-            <p>
-              <strong className="text-white">UNO &amp; CAUGHT:</strong> Tap UNO before dropping to 1 card. Forget and the latest offender takes +5 cards when caught.
-            </p>
+
+          <div className="space-y-4 text-xs sm:text-sm text-slate-300 leading-relaxed">
+            <div className="space-y-1.5">
+              <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#F59E0B]">
+                1. Setup &amp; How to Win
+              </h3>
+              <ul className="space-y-1.5">
+                <li>
+                  <strong className="text-white">Starting Hand:</strong> Every player starts with{' '}
+                  <strong className="text-white">7 cards</strong>.
+                </li>
+                <li>
+                  <strong className="text-white">2 Ways to Win:</strong> Win either by{' '}
+                  <strong className="text-white">emptying all your cards first</strong>, OR by being the{' '}
+                  <strong className="text-white">last player surviving</strong> after everyone else gets knocked out.
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
+              <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#F59E0B]">
+                2. Core No Mercy Rules
+              </h3>
+              <ul className="space-y-1.5">
+                <li>
+                  <strong className="text-white">Mercy Knockout (25-Card Limit):</strong> If you ever hold{' '}
+                  <strong className="text-white">25 or more cards</strong> in your hand at any time, you are{' '}
+                  <strong className="text-white">immediately eliminated</strong> from the game!
+                </li>
+                <li>
+                  <strong className="text-white">Draw Stacking (+2, +4, +6, +10):</strong> If someone plays a Draw card on you, you can stack another Draw card of{' '}
+                  <strong className="text-white">equal or higher value</strong> on top to pass the combined total to the next player. Whoever cannot stack must draw all accumulated cards and lose their turn.
+                </li>
+                <li>
+                  <strong className="text-white">Draw Until You Can Play:</strong> If you have no matching card on your turn, keep drawing cards one by one from the deck until you get a playable card (or reach 25 cards and get knocked out).
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
+              <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#F59E0B]">
+                3. Special &amp; Wild Power Cards
+              </h3>
+              <ul className="space-y-1.5">
+                <li>
+                  <strong className="text-white">Discard All (Colored):</strong> Play this card and throw away{' '}
+                  <strong className="text-white">every card of that same color</strong> from your hand all at once.
+                </li>
+                <li>
+                  <strong className="text-white">Skip Everyone (Colored):</strong> Skips every other player at the table so you immediately get{' '}
+                  <strong className="text-white">another turn</strong>.
+                </li>
+                <li>
+                  <strong className="text-white">Wild Draw 6 (Black):</strong> Pick any color and force the next player to draw{' '}
+                  <strong className="text-white">6 cards</strong> (can only be stacked with +6 or +10).
+                </li>
+                <li>
+                  <strong className="text-white">Wild Draw 10 (Black):</strong> Pick any color and force the next player to draw{' '}
+                  <strong className="text-white">10 cards</strong> (can only be stacked with another +10).
+                </li>
+                <li>
+                  <strong className="text-white">Wild Reverse Draw 4 (Black):</strong> Reverses play direction, lets you pick a color, and gives{' '}
+                  <strong className="text-white">+4 cards</strong> to the next player in the new direction.{' '}
+                  <em className="text-slate-200">(In a 2-player game, the +4 bounces right back onto you unless you stack!)</em>
+                </li>
+                <li>
+                  <strong className="text-white">Wild Color Roulette (Black):</strong> Cannot be stacked! The next player chooses a color, then flips cards one by one from the deck until they reveal a card of that color (Wilds don&apos;t count)—and must add{' '}
+                  <strong className="text-white">all flipped cards</strong> to their hand.
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-1.5 pt-2 border-t border-white/[0.06]">
+              <h3 className="font-display font-bold text-xs uppercase tracking-wider text-[#F59E0B]">
+                4. Custom Table Controls &amp; Optional Bonus Rules
+              </h3>
+              <ul className="space-y-1.5">
+                <li>
+                  <strong className="text-white">Combo Multi-Play (Long Press):</strong> Hold down any playable normal number card (0–9) to throw all identical copies (same color + same number) together in one move.
+                </li>
+                <li>
+                  <strong className="text-white">UNO &amp; CAUGHT Rule:</strong> Tap{' '}
+                  <strong className="text-white">UNO</strong> right before dropping to 1 card. If you forget, the{' '}
+                  <strong className="text-white">CAUGHT</strong> button flashes{' '}
+                  <strong className="text-red-400">RED</strong> for opponents—whoever gets caught draws{' '}
+                  <strong className="text-white">+5 penalty cards</strong> (applies to the latest player who forgot).
+                </li>
+                <li>
+                  <strong className="text-white">0 &amp; 7 Bonus Rules (Optional — Host Toggle):</strong> When turned{' '}
+                  <strong className="text-white">ON</strong> in the lobby, playing <strong className="text-white">0</strong> passes everyone&apos;s cards to the next player, and playing <strong className="text-white">7</strong> lets you swap hands with any player you choose. When <strong className="text-white">OFF</strong>, they act like normal numbers.
+                </li>
+              </ul>
+            </div>
           </div>
         </aside>
       </main>

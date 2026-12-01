@@ -59,6 +59,7 @@ export interface GameAlert {
 export interface GameState {
   phase: GamePhase;
   roomCode: string;
+  bonusZeroSevenEnabled: boolean;
   players: PlayerState[];
   drawPile: UnoCard[];
   discardPile: UnoCard[];

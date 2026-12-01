@@ -97,6 +97,7 @@ export default function App() {
   const [myId, setMyId] = useState<string>('');
   const [isHost, setIsHost] = useState(false);
   const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>([]);
+  const [bonusZeroSevenEnabled, setBonusZeroSevenEnabled] = useState<boolean>(true);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isCreatingRoom, setIsCreatingRoom] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
@@ -108,6 +109,7 @@ export default function App() {
   const clientRef = useRef<MqttRoomClient | null>(null);
   const gameStateRef = useRef<GameState | null>(null);
   const lobbyPlayersRef = useRef<LobbyPlayer[]>([]);
+  const bonusZeroSevenRef = useRef<boolean>(true);
   const isHostRef = useRef(false);
   const myIdRef = useRef('');
   const avatarIndexRef = useRef(avatarIndex);
@@ -128,6 +130,10 @@ export default function App() {
   useEffect(() => {
     lobbyPlayersRef.current = lobbyPlayers;
   }, [lobbyPlayers]);
+
+  useEffect(() => {
+    bonusZeroSevenRef.current = bonusZeroSevenEnabled;
+  }, [bonusZeroSevenEnabled]);
 
   useEffect(() => {
     isHostRef.current = isHost;
@@ -308,13 +314,19 @@ export default function App() {
                 transport: 'host',
               },
             ];
-            window.setTimeout(() => clientRef.current?.broadcastLobby(initial), 40);
+            window.setTimeout(
+              () => clientRef.current?.broadcastLobby(initial, bonusZeroSevenRef.current),
+              40
+            );
             return initial;
           }
           const updated = prev.map((p) =>
             p.isHost || p.id === prevId ? { ...p, id: peerId } : p
           );
-          window.setTimeout(() => clientRef.current?.broadcastLobby(updated), 40);
+          window.setTimeout(
+            () => clientRef.current?.broadcastLobby(updated, bonusZeroSevenRef.current),
+            40
+          );
           return updated;
         });
 
@@ -374,6 +386,8 @@ export default function App() {
         isHostRef.current = false;
         setGameState(null);
         setLobbyPlayers([]);
+        setBonusZeroSevenEnabled(true);
+        bonusZeroSevenRef.current = true;
         setJoinError(reason);
       },
       onPeerJoined: (peer) => {
@@ -482,8 +496,12 @@ export default function App() {
           commitHostState(updated);
         }
       },
-      onLobbySync: (players) => {
+      onLobbySync: (players, bonusFlag) => {
         setLobbyPlayers(players);
+        if (!isHostRef.current && typeof bonusFlag === 'boolean') {
+          setBonusZeroSevenEnabled(bonusFlag);
+          bonusZeroSevenRef.current = bonusFlag;
+        }
         const me = players.find((p) => p.id === myIdRef.current);
         if (me) {
           setAvatarIndex(me.avatarIndex);
@@ -749,6 +767,8 @@ export default function App() {
     isHostRef.current = false;
     setGameState(null);
     setLobbyPlayers([]);
+    setBonusZeroSevenEnabled(true);
+    bonusZeroSevenRef.current = true;
   };
 
   const handleAddBot = () => {
@@ -780,10 +800,20 @@ export default function App() {
     });
   };
 
+  const handleToggleBonusZeroSeven = () => {
+    if (!isHost) return;
+    setBonusZeroSevenEnabled((prev) => {
+      const next = !prev;
+      bonusZeroSevenRef.current = next;
+      clientRef.current?.broadcastLobby(lobbyPlayersRef.current, next);
+      return next;
+    });
+  };
+
   const handleStartGame = () => {
     if (!isHost || !roomCode || lobbyPlayers.length < 2) return;
     clientRef.current?.setRoomInGame(true);
-    const initial = createInitialGameState(roomCode, lobbyPlayers);
+    const initial = createInitialGameState(roomCode, lobbyPlayers, bonusZeroSevenEnabled);
     gameStateRef.current = initial;
     setGameState(initial);
     clientRef.current?.broadcastGameStart(initial);
@@ -799,7 +829,7 @@ export default function App() {
       isBot: p.isBot,
       transport: p.transport,
     }));
-    const nextMatch = createInitialGameState(roomCode, roster);
+    const nextMatch = createInitialGameState(roomCode, roster, gameState.bonusZeroSevenEnabled);
     commitHostState(nextMatch);
   };
 
@@ -852,6 +882,8 @@ export default function App() {
       isHotspotRoom={isHotspotRoom}
       isHost={isHost}
       lobbyPlayers={lobbyPlayers}
+      bonusZeroSevenEnabled={bonusZeroSevenEnabled}
+      onToggleBonusZeroSeven={handleToggleBonusZeroSeven}
       connectionStatus={connectionStatus}
       isCreatingRoom={isCreatingRoom}
       isJoining={isJoining}

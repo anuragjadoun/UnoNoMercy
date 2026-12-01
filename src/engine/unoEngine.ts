@@ -345,7 +345,11 @@ function checkKnockoutsAndSurvivor(
   };
 }
 
-export function createInitialGameState(roomCode: string, lobbyPlayers: LobbyPlayer[]): GameState {
+export function createInitialGameState(
+  roomCode: string,
+  lobbyPlayers: LobbyPlayer[],
+  bonusZeroSevenEnabled = true
+): GameState {
   const deck = createNoMercyDeck();
 
   const players: PlayerState[] = lobbyPlayers.map((lp) => {
@@ -382,6 +386,7 @@ export function createInitialGameState(roomCode: string, lobbyPlayers: LobbyPlay
   return {
     phase: 'PLAYING',
     roomCode,
+    bonusZeroSevenEnabled,
     players,
     drawPile: deck,
     discardPile: [starterCard],
@@ -931,8 +936,8 @@ export function applyPlayCard(
     note += ` (+${extraDiscards.length} ${card.color} dropped)`;
   }
 
-  // Handle 0 Card: everyone passes their hand in play direction
-  if (card.value === '0' && activeCount >= 2) {
+  // Handle 0 Card: everyone passes their hand in play direction (only when 0 & 7 Bonus Rules ON)
+  if (state.bonusZeroSevenEnabled && card.value === '0' && activeCount >= 2) {
     const activeIndices = players
       .map((p, i) => (isPlayerActive(p) ? i : -1))
       .filter((i) => i !== -1);
@@ -957,8 +962,8 @@ export function applyPlayCard(
     note += ' — All hands rotated!';
   }
 
-  // Handle 7 Card: swap hands with chosen target player
-  if (card.value === '7' && activeCount >= 2) {
+  // Handle 7 Card: swap hands with chosen target player (only when 0 & 7 Bonus Rules ON)
+  if (state.bonusZeroSevenEnabled && card.value === '7' && activeCount >= 2) {
     const validTargets = activePlayers.filter((p) => p.id !== current.id);
     const chosenTarget =
       validTargets.find((p) => p.id === swapTargetId) ??
@@ -1173,8 +1178,8 @@ export function applyPlayCombo(
   const activeCount = activePlayers.length;
   let note = `Combo Play! x${comboCards.length} — ${current.name} threw ${comboCards.length}× ${formatCardLabel(first)}`;
 
-  // Trigger 0 pass-hands effect ONCE for the combo turn
-  if (first.value === '0' && activeCount >= 2) {
+  // Trigger 0 pass-hands effect ONCE for the combo turn (only when 0 & 7 Bonus Rules ON)
+  if (state.bonusZeroSevenEnabled && first.value === '0' && activeCount >= 2) {
     const activeIndices = players
       .map((p, i) => (isPlayerActive(p) ? i : -1))
       .filter((i) => i !== -1);
@@ -1197,8 +1202,8 @@ export function applyPlayCombo(
     note += ' — All hands rotated!';
   }
 
-  // Trigger 7 swap-hands effect ONCE for the combo turn
-  if (first.value === '7' && activeCount >= 2) {
+  // Trigger 7 swap-hands effect ONCE for the combo turn (only when 0 & 7 Bonus Rules ON)
+  if (state.bonusZeroSevenEnabled && first.value === '7' && activeCount >= 2) {
     const validTargets = activePlayers.filter((p) => p.id !== current.id);
     const chosenTarget =
       validTargets.find((p) => p.id === swapTargetId) ??
@@ -1299,7 +1304,7 @@ export function chooseBotMove(
     }
 
     let swapTargetId: string | undefined;
-    if (chosen.value === '7') {
+    if (state.bonusZeroSevenEnabled && chosen.value === '7') {
       const opponents = state.players
         .filter((p) => isPlayerActive(p) && p.id !== botPlayer.id)
         .sort((a, b) => a.hand.length - b.hand.length);
