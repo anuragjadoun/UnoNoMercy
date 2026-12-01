@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   Copy,
   Check,
@@ -14,6 +15,8 @@ import {
   PlusSquare,
   Pencil,
   X,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { LobbyPlayer } from '../types/uno';
 import { InstallOutcome } from '../hooks/useAppInstallAndUpdate';
@@ -33,6 +36,7 @@ interface LobbyScreenProps {
   isHost: boolean;
   lobbyPlayers: LobbyPlayer[];
   connected: boolean;
+  isCreatingRoom: boolean;
   isJoining: boolean;
   joinError: string | null;
   savedSession: { roomCode: string } | null;
@@ -41,6 +45,7 @@ interface LobbyScreenProps {
   isStandalone: boolean;
   onInstallApp: () => Promise<InstallOutcome>;
   onCreateRoom: () => void;
+  onCreateDirectHotspotRoom: () => void;
   onJoinRoom: (pin: string) => void;
   onCreateHotspotInvite: () => Promise<string>;
   onAcceptHotspotReply: (replyCode: string) => Promise<void>;
@@ -49,6 +54,20 @@ interface LobbyScreenProps {
   onAddBot: () => void;
   onRemoveBot: (botId: string) => void;
   onStartGame: () => void;
+}
+
+function extractHotspotCode(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    if (trimmed.includes('?hotspot=')) {
+      const url = new URL(trimmed);
+      return url.searchParams.get('hotspot') || trimmed;
+    }
+  } catch {
+    // Not a full URL, use raw string
+  }
+  return trimmed;
 }
 
 export const LobbyScreen: React.FC<LobbyScreenProps> = ({
@@ -63,6 +82,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   isHost,
   lobbyPlayers,
   connected,
+  isCreatingRoom,
   isJoining,
   joinError,
   savedSession,
@@ -71,6 +91,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   isStandalone,
   onInstallApp,
   onCreateRoom,
+  onCreateDirectHotspotRoom,
   onJoinRoom,
   onCreateHotspotInvite,
   onAcceptHotspotReply,
@@ -92,13 +113,53 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
   const [installGuide, setInstallGuide] = useState<'ios' | 'manual' | null>(null);
 
-  // Mobile Hotspot handshake states
+  // Expandable Direct Offline Link inside Mobile Hotspot
+  const [showDirectOffline, setShowDirectOffline] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      return Boolean(params.get('hotspot'));
+    }
+    return false;
+  });
   const [hotspotInviteOut, setHotspotInviteOut] = useState('');
+  const [hotspotQrDataUrl, setHotspotQrDataUrl] = useState('');
   const [hotspotReplyIn, setHotspotReplyIn] = useState('');
-  const [hotspotInviteIn, setHotspotInviteIn] = useState('');
+  const [hotspotInviteIn, setHotspotInviteIn] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('hotspot') || '';
+    }
+    return '';
+  });
   const [hotspotReplyOut, setHotspotReplyOut] = useState('');
   const [hotspotStatus, setHotspotStatus] = useState<string | null>(null);
   const [hotspotBusy, setHotspotBusy] = useState(false);
+
+  useEffect(() => {
+    if (!hotspotInviteOut) {
+      setHotspotQrDataUrl('');
+      return;
+    }
+    let cancelled = false;
+    const shareUrl = `${window.location.origin}${window.location.pathname}?hotspot=${encodeURIComponent(
+      hotspotInviteOut
+    )}`;
+    QRCode.toDataURL(shareUrl, {
+      width: 220,
+      margin: 2,
+      errorCorrectionLevel: 'L',
+      color: { dark: '#0B0E14', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (!cancelled) setHotspotQrDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setHotspotQrDataUrl('');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hotspotInviteOut]);
 
   const handleInstallClick = async () => {
     const outcome = await onInstallApp();
@@ -153,7 +214,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       await onAcceptHotspotReply(hotspotReplyIn);
       setHotspotReplyIn('');
       setHotspotInviteOut('');
-      setHotspotStatus('Friend connected to room!');
+      setHotspotStatus('Friend connected to table!');
     } catch (err) {
       setHotspotStatus(err instanceof Error ? err.message : 'Invalid reply code.');
     } finally {
@@ -163,11 +224,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
   const handleJoinHotspotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!hotspotInviteIn.trim()) return;
+    const cleanCode = extractHotspotCode(hotspotInviteIn);
+    if (!cleanCode) return;
     setHotspotBusy(true);
     setHotspotStatus(null);
     try {
-      const reply = await onJoinHotspotInvite(hotspotInviteIn);
+      const reply = await onJoinHotspotInvite(cleanCode);
       setHotspotReplyOut(reply);
       setHotspotStatus('Send this Reply Code back to the Host to finish joining.');
     } catch (err) {
@@ -275,6 +337,66 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
 
   const hasValidName = playerName.trim().length > 0;
 
+  const renderPinCreateAndJoin = (accent: 'crimson' | 'gold') => (
+    <div className="space-y-4">
+      <button
+        type="button"
+        onClick={onCreateRoom}
+        disabled={!hasValidName || isCreatingRoom}
+        className={`w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl font-display font-extrabold text-base active:scale-[0.98] disabled:opacity-55 transition-all cursor-pointer ${
+          accent === 'crimson'
+            ? 'bg-[#E52521] hover:bg-[#f0322e] text-white'
+            : 'bg-[#F59E0B] hover:bg-[#fbbf24] text-[#0B0E14]'
+        }`}
+      >
+        {!isCreatingRoom && <Plus className="w-5 h-5" />}
+        <span>{isCreatingRoom ? 'Creating room...' : 'Create Room (Host)'}</span>
+      </button>
+
+      <div className="space-y-2">
+        <label htmlFor="join-pin-input" className="block text-xs font-semibold text-slate-400">
+          Join with PIN
+        </label>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const clean = joinPinInput.replace(/\D/g, '').trim();
+            if (clean.length === 4 && hasValidName && !isJoining) {
+              onJoinRoom(clean);
+            }
+          }}
+          className="flex items-center gap-2 w-full max-w-full"
+        >
+          <input
+            id="join-pin-input"
+            type="text"
+            inputMode="numeric"
+            maxLength={4}
+            value={joinPinInput}
+            onChange={(e) => setJoinPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+            placeholder="4-digit PIN"
+            aria-label="4-digit Room PIN"
+            className="flex-1 min-w-0 w-full px-3.5 py-3 rounded-xl bg-[#0B0E14] border border-white/[0.12] text-white font-mono font-bold text-center text-lg tracking-widest placeholder-slate-500 focus:outline-none focus:border-[#F59E0B]"
+          />
+          <button
+            type="submit"
+            disabled={!hasValidName || isJoining || joinPinInput.trim().length !== 4}
+            className="shrink-0 min-h-[48px] inline-flex items-center justify-center gap-1.5 px-4 sm:px-5 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] active:scale-[0.98] text-[#0B0E14] font-display font-extrabold text-xs sm:text-sm disabled:opacity-45 transition-all cursor-pointer whitespace-nowrap"
+          >
+            {isJoining ? (
+              <span>Connecting to table...</span>
+            ) : (
+              <>
+                <span>Join</span>
+                <ArrowRight className="w-4 h-4" />
+              </>
+            )}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+
   // --- ROOM WAITING LOBBY VIEW ---
   if (roomCode) {
     return (
@@ -301,7 +423,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-[#F59E0B]">
-                    {isHotspotRoom ? 'Mobile Hotspot Table' : 'Room PIN'}
+                    {isHotspotRoom ? 'Direct Offline Hotspot Table' : 'Room PIN'}
                   </p>
                   <div className="flex flex-wrap items-center gap-2 mt-1">
                     <span className="font-mono font-bold text-3xl sm:text-4xl tracking-widest text-white tabular-nums">
@@ -347,7 +469,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 <div className="p-3.5 rounded-xl bg-[#0B0E14] border border-[#F59E0B]/30 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-bold text-[#F59E0B]">
-                      Connect a Friend on Mobile Hotspot
+                      Direct Offline Friend Connect
                     </p>
                     <button
                       type="button"
@@ -360,10 +482,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   </div>
 
                   {hotspotInviteOut && (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       <p className="text-[11px] text-slate-300">
-                        1. Copy and send this Invite Code to your friend:
+                        1. Have your friend scan this QR or paste the Invite Code:
                       </p>
+                      {hotspotQrDataUrl && (
+                        <div className="flex justify-center p-2 rounded-xl bg-white w-fit mx-auto">
+                          <img
+                            src={hotspotQrDataUrl}
+                            alt="Direct room invite QR code"
+                            className="w-36 h-36"
+                          />
+                        </div>
+                      )}
                       <div className="flex items-center gap-2 w-full max-w-full">
                         <input
                           type="text"
@@ -594,128 +725,87 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
 
             {connectionMode === 'quick_pin' ? (
-              <div className="space-y-4">
-                <button
-                  type="button"
-                  onClick={onCreateRoom}
-                  disabled={!hasValidName}
-                  className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#E52521] hover:bg-[#f0322e] active:scale-[0.98] text-white font-display font-extrabold text-base disabled:opacity-45 transition-all cursor-pointer"
-                >
-                  <Plus className="w-5 h-5" />
-                  Create Room (Host)
-                </button>
-
-                <div className="space-y-2">
-                  <label
-                    htmlFor="join-pin-input"
-                    className="block text-xs font-semibold text-slate-400"
-                  >
-                    Join with PIN
-                  </label>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      if (joinPinInput.trim().length === 4 && hasValidName && !isJoining) {
-                        onJoinRoom(joinPinInput.trim());
-                      }
-                    }}
-                    className="flex items-center gap-2 w-full max-w-full"
-                  >
-                    <input
-                      id="join-pin-input"
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={joinPinInput}
-                      onChange={(e) => setJoinPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      placeholder="4-digit PIN"
-                      aria-label="4-digit Room PIN"
-                      className="flex-1 min-w-0 w-full px-3.5 py-3 rounded-xl bg-[#0B0E14] border border-white/[0.12] text-white font-mono font-bold text-center text-lg tracking-widest placeholder-slate-500 focus:outline-none focus:border-[#F59E0B]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!hasValidName || isJoining || joinPinInput.trim().length !== 4}
-                      className="shrink-0 min-h-[48px] inline-flex items-center justify-center gap-1.5 px-4 sm:px-5 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] active:scale-[0.98] text-[#0B0E14] font-display font-extrabold text-xs sm:text-sm disabled:opacity-45 transition-all cursor-pointer whitespace-nowrap"
-                    >
-                      {isJoining ? (
-                        <span>Connecting to table...</span>
-                      ) : (
-                        <>
-                          <span>Join</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </>
-                      )}
-                    </button>
-                  </form>
-                </div>
-              </div>
+              renderPinCreateAndJoin('crimson')
             ) : (
               <div className="space-y-4">
-                <button
-                  type="button"
-                  onClick={onCreateRoom}
-                  disabled={!hasValidName}
-                  className="w-full flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] active:scale-[0.98] text-[#0B0E14] font-display font-extrabold text-base disabled:opacity-45 transition-all cursor-pointer"
-                >
-                  <Plus className="w-5 h-5" />
-                  Create Room (Host)
-                </button>
+                {renderPinCreateAndJoin('gold')}
 
-                <div className="space-y-2">
-                  <label
-                    htmlFor="hotspot-invite-input"
-                    className="block text-xs font-semibold text-slate-400"
+                {/* Expandable "No Internet? Direct Offline Link" */}
+                <div className="pt-2 border-t border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() => setShowDirectOffline((v) => !v)}
+                    className="w-full flex items-center justify-between gap-2 py-2 text-xs font-bold text-[#F59E0B] hover:text-[#fbbf24] cursor-pointer"
                   >
-                    Join with Invite Code
-                  </label>
-                  <form onSubmit={handleJoinHotspotSubmit} className="space-y-2.5">
-                    <div className="flex items-center gap-2 w-full max-w-full">
-                      <input
-                        id="hotspot-invite-input"
-                        type="text"
-                        value={hotspotInviteIn}
-                        onChange={(e) => setHotspotInviteIn(e.target.value)}
-                        placeholder="Paste Host Invite Code"
-                        aria-label="Host Invite Code"
-                        className="flex-1 min-w-0 w-full px-3.5 py-3 rounded-xl bg-[#0B0E14] border border-white/[0.12] text-white font-mono text-xs placeholder-slate-500 focus:outline-none focus:border-[#F59E0B]"
-                      />
-                      <button
-                        type="submit"
-                        disabled={!hasValidName || hotspotBusy || !hotspotInviteIn.trim()}
-                        className="shrink-0 min-h-[44px] inline-flex items-center justify-center gap-1.5 px-5 py-3 rounded-xl bg-[#E52521] hover:bg-[#f0322e] active:scale-[0.98] text-white font-display font-extrabold text-sm disabled:opacity-45 transition-all cursor-pointer whitespace-nowrap"
-                      >
-                        Join
-                        <ArrowRight className="w-4 h-4" />
-                      </button>
-                    </div>
+                    <span>No Internet? Direct Offline Link</span>
+                    {showDirectOffline ? (
+                      <ChevronUp className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 shrink-0" />
+                    )}
+                  </button>
 
-                    {hotspotReplyOut && (
-                      <div className="p-3 rounded-xl bg-[#0B0E14] border border-[#F59E0B]/30 space-y-2">
-                        <p className="text-xs font-semibold text-[#F59E0B]">
-                          Copy this Reply Code and send it back to the Host:
-                        </p>
+                  {showDirectOffline && (
+                    <div className="mt-2 p-3.5 rounded-xl bg-[#0B0E14] border border-white/[0.08] space-y-3">
+                      <button
+                        type="button"
+                        onClick={onCreateDirectHotspotRoom}
+                        disabled={!hasValidName}
+                        className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#151A24] hover:border-white/25 border border-[#F59E0B]/40 text-[#F59E0B] font-display font-bold text-sm disabled:opacity-45 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        Host Offline Hotspot Table
+                      </button>
+
+                      <form onSubmit={handleJoinHotspotSubmit} className="space-y-2.5">
                         <div className="flex items-center gap-2 w-full max-w-full">
                           <input
                             type="text"
-                            readOnly
-                            value={hotspotReplyOut}
-                            className="flex-1 min-w-0 w-full px-2.5 py-2 rounded-lg bg-[#151A24] border border-white/10 font-mono text-[11px] text-white"
+                            value={hotspotInviteIn}
+                            onChange={(e) => setHotspotInviteIn(e.target.value)}
+                            placeholder="Paste Host Invite Code"
+                            aria-label="Host Invite Code"
+                            className="flex-1 min-w-0 w-full px-3 py-2.5 rounded-xl bg-[#151A24] border border-white/[0.12] text-white font-mono text-xs placeholder-slate-500 focus:outline-none focus:border-[#F59E0B]"
                           />
                           <button
-                            type="button"
-                            onClick={() => copyText(hotspotReplyOut)}
-                            className="shrink-0 px-3 py-2 rounded-lg bg-[#F59E0B] hover:bg-[#fbbf24] text-[#0B0E14] font-bold text-xs cursor-pointer whitespace-nowrap"
+                            type="submit"
+                            disabled={!hasValidName || hotspotBusy || !hotspotInviteIn.trim()}
+                            className="shrink-0 min-h-[42px] inline-flex items-center justify-center gap-1 px-4 py-2 rounded-xl bg-[#E52521] hover:bg-[#f0322e] text-white font-display font-bold text-xs disabled:opacity-45 cursor-pointer whitespace-nowrap"
                           >
-                            Copy
+                            Join
+                            <ArrowRight className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                      </div>
-                    )}
 
-                    {hotspotStatus && (
-                      <p className="text-xs text-[#F59E0B] font-medium">{hotspotStatus}</p>
-                    )}
-                  </form>
+                        {hotspotReplyOut && (
+                          <div className="p-3 rounded-xl bg-[#151A24] border border-[#F59E0B]/30 space-y-2">
+                            <p className="text-xs font-semibold text-[#F59E0B]">
+                              Copy this Reply Code and send it back to the Host:
+                            </p>
+                            <div className="flex items-center gap-2 w-full max-w-full">
+                              <input
+                                type="text"
+                                readOnly
+                                value={hotspotReplyOut}
+                                className="flex-1 min-w-0 w-full px-2.5 py-2 rounded-lg bg-[#0B0E14] border border-white/10 font-mono text-[11px] text-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => copyText(hotspotReplyOut)}
+                                className="shrink-0 px-3 py-2 rounded-lg bg-[#F59E0B] hover:bg-[#fbbf24] text-[#0B0E14] font-bold text-xs cursor-pointer whitespace-nowrap"
+                              >
+                                Copy
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {hotspotStatus && (
+                          <p className="text-xs text-[#F59E0B] font-medium">{hotspotStatus}</p>
+                        )}
+                      </form>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

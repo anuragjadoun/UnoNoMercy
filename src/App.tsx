@@ -86,7 +86,13 @@ export default function App() {
     return Math.floor(Math.random() * ANIMAL_MASCOTS.length);
   });
 
-  const [connectionMode, setConnectionMode] = useState<ConnectionMode>('quick_pin');
+  const [connectionMode, setConnectionMode] = useState<ConnectionMode>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('hotspot')) return 'offline_hotspot';
+    }
+    return 'quick_pin';
+  });
   const [wsConnected, setWsConnected] = useState(false);
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [isHotspotRoom, setIsHotspotRoom] = useState(false);
@@ -94,6 +100,7 @@ export default function App() {
   const [isHost, setIsHost] = useState(false);
   const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>([]);
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [isCreatingRoom, setIsCreatingRoom] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
   const [savedSession, setSavedSession] = useState<SavedSession | null>(() => readSavedSession());
   const [gameState, setGameState] = useState<GameState | null>(null);
@@ -108,6 +115,7 @@ export default function App() {
   const avatarIndexRef = useRef(avatarIndex);
   const lastAlertIdRef = useRef<number>(0);
   const joinTimeoutRef = useRef<number | null>(null);
+  const createTimeoutRef = useRef<number | null>(null);
 
   // 4-second startup animation timer
   useEffect(() => {
@@ -161,6 +169,13 @@ export default function App() {
     if (joinTimeoutRef.current !== null) {
       window.clearTimeout(joinTimeoutRef.current);
       joinTimeoutRef.current = null;
+    }
+  }, []);
+
+  const clearCreateTimeout = useCallback(() => {
+    if (createTimeoutRef.current !== null) {
+      window.clearTimeout(createTimeoutRef.current);
+      createTimeoutRef.current = null;
     }
   }, []);
 
@@ -290,6 +305,8 @@ export default function App() {
         // Open rooms list intentionally hidden for a cleaner home lobby
       },
       onRoomCreated: (code, peerId) => {
+        clearCreateTimeout();
+        setIsCreatingRoom(false);
         setJoinError(null);
         setRoomCode(code);
         setIsHotspotRoom(false);
@@ -368,6 +385,8 @@ export default function App() {
       },
       onRoomClosed: (reason) => {
         clearJoinTimeout();
+        clearCreateTimeout();
+        setIsCreatingRoom(false);
         setIsJoining(false);
         clearSavedSessionStorage();
         setSavedSession(null);
@@ -381,7 +400,12 @@ export default function App() {
       },
       onPeerJoined: (peer) => {
         setLobbyPlayers((prev) => {
-          if (prev.some((p) => p.id === peer.peerId)) return prev;
+          if (prev.some((p) => p.id === peer.peerId)) {
+            window.setTimeout(() => {
+              clientRef.current?.sendJoinAccepted(peer.peerId, prev);
+            }, 60);
+            return prev;
+          }
           const assignedAvatar = pickUniqueAvatarIndex(
             prev.map((p) => p.avatarIndex),
             peer.avatarIndex
@@ -397,7 +421,10 @@ export default function App() {
               transport: peer.transport,
             },
           ];
-          window.setTimeout(() => clientRef.current?.broadcastLobby(updated), 120);
+          window.setTimeout(() => {
+            clientRef.current?.sendJoinAccepted(peer.peerId, updated);
+            clientRef.current?.broadcastLobby(updated);
+          }, 80);
           return updated;
         });
       },
@@ -513,9 +540,10 @@ export default function App() {
     clientRef.current = client;
     return () => {
       clearJoinTimeout();
+      clearCreateTimeout();
       client.destroy();
     };
-  }, [clearJoinTimeout, commitHostState, processHostAction]);
+  }, [clearCreateTimeout, clearJoinTimeout, commitHostState, processHostAction]);
 
   // Play sound effects on state transitions
   useEffect(() => {
@@ -630,60 +658,55 @@ export default function App() {
 
   const handleCreateRoom = () => {
     const cleanName = playerName.trim();
+    if (!cleanName || isCreatingRoom) return;
+    handleChangeName(cleanName);
+    setJoinError(null);
+    setSavedSession(null);
+    setIsHotspotRoom(false);
+    setIsCreatingRoom(true);
+    clearCreateTimeout();
+    createTimeoutRef.current = window.setTimeout(() => {
+      setIsCreatingRoom(false);
+      setJoinError(
+        'Could not create room right now. Check your internet connection or try Direct Offline Link.'
+      );
+    }, 10000);
+
+    const requestedPin = String(1000 + Math.floor(Math.random() * 9000));
+    clientRef.current?.createRoom(cleanName, requestedPin, false);
+  };
+
+  const handleCreateDirectHotspotRoom = () => {
+    const cleanName = playerName.trim();
     if (!cleanName) return;
     handleChangeName(cleanName);
     setJoinError(null);
     setSavedSession(null);
-
-    if (connectionMode === 'offline_hotspot') {
-      const created = clientRef.current?.createHotspotRoom();
-      if (!created) return;
-      setRoomCode(created.roomCode);
-      setMyId(created.peerId);
-      myIdRef.current = created.peerId;
-      setIsHost(true);
-      isHostRef.current = true;
-      setIsHotspotRoom(true);
-      setGameState(null);
-      setLobbyPlayers([
-        {
-          id: created.peerId,
-          name: cleanName,
-          avatarIndex,
-          isHost: true,
-          isBot: false,
-          transport: 'webrtc',
-        },
-      ]);
-      return;
-    }
-
-    // Instant non-blocking room creation with background registration
-    const instantPin = String(1000 + Math.floor(Math.random() * 9000));
-    const localHostId = myIdRef.current || `host_${Math.random().toString(36).slice(2, 8)}`;
-    setRoomCode(instantPin);
-    setMyId(localHostId);
-    myIdRef.current = localHostId;
+    const created = clientRef.current?.createHotspotRoom();
+    if (!created) return;
+    setRoomCode(created.roomCode);
+    setMyId(created.peerId);
+    myIdRef.current = created.peerId;
     setIsHost(true);
     isHostRef.current = true;
-    setIsHotspotRoom(false);
+    setIsHotspotRoom(true);
     setGameState(null);
     setLobbyPlayers([
       {
-        id: localHostId,
+        id: created.peerId,
         name: cleanName,
         avatarIndex,
         isHost: true,
         isBot: false,
-        transport: 'host',
+        transport: 'webrtc',
       },
     ]);
-    clientRef.current?.createRoom(cleanName, instantPin, false);
   };
 
   const handleJoinRoom = (pin: string) => {
     const cleanName = playerName.trim();
-    if (!cleanName) return;
+    const cleanPin = pin.replace(/\D/g, '').trim().slice(0, 4);
+    if (!cleanName || cleanPin.length !== 4) return;
     handleChangeName(cleanName);
     setJoinError(null);
     setIsHotspotRoom(false);
@@ -691,9 +714,11 @@ export default function App() {
     clearJoinTimeout();
     joinTimeoutRef.current = window.setTimeout(() => {
       setIsJoining(false);
-      setJoinError('Table not found. Check the 4-digit PIN and try again.');
-    }, 8000);
-    clientRef.current?.joinRoom(pin, cleanName, avatarIndex);
+      setJoinError(
+        "Room not found. Double-check the 4-digit PIN and make sure the host's screen is open."
+      );
+    }, 10000);
+    clientRef.current?.joinRoom(cleanPin, cleanName, avatarIndex);
   };
 
   const handleRejoinSession = () => {
@@ -712,7 +737,12 @@ export default function App() {
       setGameState(savedSession.gameState);
       gameStateRef.current = savedSession.gameState;
       setSavedSession(null);
-      clientRef.current?.createRoom(cleanName, savedSession.roomCode, Boolean(savedSession.gameState));
+      clientRef.current?.createRoom(
+        cleanName,
+        savedSession.roomCode,
+        Boolean(savedSession.gameState),
+        true
+      );
       return;
     }
 
@@ -721,8 +751,10 @@ export default function App() {
     clearJoinTimeout();
     joinTimeoutRef.current = window.setTimeout(() => {
       setIsJoining(false);
-      setJoinError('Table not found. Check the 4-digit PIN and try again.');
-    }, 8000);
+      setJoinError(
+        "Room not found. Double-check the 4-digit PIN and make sure the host's screen is open."
+      );
+    }, 10000);
     clientRef.current?.joinRoom(
       savedSession.roomCode,
       cleanName,
@@ -760,6 +792,8 @@ export default function App() {
 
   const handleLeaveRoom = () => {
     clearJoinTimeout();
+    clearCreateTimeout();
+    setIsCreatingRoom(false);
     setIsJoining(false);
     clearSavedSessionStorage();
     setSavedSession(null);
@@ -879,6 +913,7 @@ export default function App() {
         isHost={isHost}
         lobbyPlayers={lobbyPlayers}
         connected={wsConnected}
+        isCreatingRoom={isCreatingRoom}
         isJoining={isJoining}
         joinError={joinError}
         savedSession={savedSession ? { roomCode: savedSession.roomCode } : null}
@@ -887,6 +922,7 @@ export default function App() {
         isStandalone={isStandalone}
         onInstallApp={triggerInstall}
         onCreateRoom={handleCreateRoom}
+        onCreateDirectHotspotRoom={handleCreateDirectHotspotRoom}
         onJoinRoom={handleJoinRoom}
         onCreateHotspotInvite={handleCreateHotspotInvite}
         onAcceptHotspotReply={handleAcceptHotspotReply}

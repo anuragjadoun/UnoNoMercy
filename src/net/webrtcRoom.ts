@@ -37,7 +37,10 @@ const RTC_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:global.stun.twilio.com:3478' },
   ],
+  iceCandidatePoolSize: 10,
 };
 
 const HOTSPOT_RTC_CONFIG: RTCConfiguration = {
@@ -94,17 +97,56 @@ export class WebRtcRoomClient {
   private isHost = false;
   private isOfflineHotspot = false;
   private hostPeerId = '';
+  private hostName = 'Host';
   private roomCode = '';
   private peers = new Map<string, PeerLink>();
   private pendingHotspotHostPeer: { peerId: string; pc: RTCPeerConnection; dc: RTCDataChannel } | null = null;
   private hotspotGuestLink: { pc: RTCPeerConnection; dc: RTCDataChannel | null } | null = null;
   private reconnectTimer: number | null = null;
+  private heartbeatTimer: number | null = null;
+  private joinRetryTimer: number | null = null;
+  private pendingJoinAttempt: {
+    roomCode: string;
+    name: string;
+    avatarIndex: number;
+    rejoin: boolean;
+    previousPeerId: string;
+    retriesLeft: number;
+  } | null = null;
+  private pendingRoomConfirm: {
+    roomCode: string;
+    peerId: string;
+    hostId: string;
+    hostName: string;
+    playerName: string;
+    avatarIndex: number;
+  } | null = null;
   private pendingWsQueue: unknown[] = [];
   private closedManually = false;
 
   constructor(callbacks: RoomClientCallbacks) {
     this.callbacks = callbacks;
     this.connectWs();
+    this.startHeartbeat();
+  }
+
+  private startHeartbeat() {
+    if (this.heartbeatTimer !== null) return;
+    this.heartbeatTimer = window.setInterval(() => {
+      if (this.closedManually) return;
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'PING' }));
+      }
+      for (const link of this.peers.values()) {
+        if (link.dc && link.dc.readyState === 'open') {
+          try {
+            link.dc.send(JSON.stringify({ kind: 'PING' }));
+          } catch {
+            // Ignore transient send error
+          }
+        }
+      }
+    }, 4000);
   }
 
   private getWsUrl(): string {
@@ -123,6 +165,16 @@ export class WebRtcRoomClient {
     ws.onopen = () => {
       this.callbacks.onConnectionStatus(true);
       this.sendWs({ type: 'list_rooms' });
+      if (this.isHost && this.roomCode && !this.isOfflineHotspot) {
+        ws.send(
+          JSON.stringify({
+            type: 'create_room',
+            name: this.hostName,
+            preferredPin: this.roomCode,
+            reclaim: true,
+          })
+        );
+      }
       while (this.pendingWsQueue.length > 0) {
         const queued = this.pendingWsQueue.shift();
         if (queued !== undefined && ws.readyState === WebSocket.OPEN) {
@@ -143,6 +195,10 @@ export class WebRtcRoomClient {
 
       if (type === 'welcome') {
         this.myPeerId = String(msg.peerId || '');
+        return;
+      }
+
+      if (type === 'PONG') {
         return;
       }
 
@@ -168,13 +224,64 @@ export class WebRtcRoomClient {
         this.myPeerId = String(msg.peerId || this.myPeerId);
         this.hostPeerId = String(msg.hostId || '');
         const hostName = String(msg.hostName || 'Host');
-        this.callbacks.onRoomJoined(this.roomCode, this.myPeerId, this.hostPeerId, hostName);
+        const attempt = this.pendingJoinAttempt;
+        this.pendingJoinAttempt = null;
+        if (this.joinRetryTimer !== null) {
+          clearTimeout(this.joinRetryTimer);
+          this.joinRetryTimer = null;
+        }
+        this.pendingRoomConfirm = {
+          roomCode: this.roomCode,
+          peerId: this.myPeerId,
+          hostId: this.hostPeerId,
+          hostName,
+          playerName: attempt?.name || 'Player',
+          avatarIndex: attempt?.avatarIndex ?? 0,
+        };
         this.initiateWebRtcToPeer(this.hostPeerId);
+        // Send explicit JOIN_REQUEST to Host over active transport
+        this.sendToPeer(this.hostPeerId, {
+          kind: 'JOIN_REQUEST',
+          player: {
+            id: this.myPeerId,
+            name: attempt?.name || 'Player',
+            avatarIndex: attempt?.avatarIndex ?? 0,
+          },
+        });
         return;
       }
 
       if (type === 'join_error') {
-        this.callbacks.onJoinError(String(msg.message || 'Could not join table.'));
+        const code = String(msg.code || '');
+        const message = String(
+          msg.message ||
+            "Room not found. Double-check the 4-digit PIN and make sure the host's screen is open."
+        );
+        if (
+          code === 'peer-unavailable' &&
+          this.pendingJoinAttempt &&
+          this.pendingJoinAttempt.retriesLeft > 0
+        ) {
+          this.pendingJoinAttempt.retriesLeft -= 1;
+          const retry = this.pendingJoinAttempt;
+          if (this.joinRetryTimer !== null) clearTimeout(this.joinRetryTimer);
+          this.joinRetryTimer = window.setTimeout(() => {
+            this.joinRetryTimer = null;
+            if (!this.pendingJoinAttempt) return;
+            this.sendWs({
+              type: 'join_room',
+              roomCode: retry.roomCode,
+              name: retry.name,
+              avatarIndex: retry.avatarIndex,
+              rejoin: retry.rejoin,
+              previousPeerId: retry.previousPeerId,
+            });
+          }, 1500);
+          return;
+        }
+        this.pendingJoinAttempt = null;
+        this.pendingRoomConfirm = null;
+        this.callbacks.onJoinError(message);
         return;
       }
 
@@ -182,6 +289,8 @@ export class WebRtcRoomClient {
         this.cleanupAllPeers();
         this.roomCode = '';
         this.isHost = false;
+        this.pendingJoinAttempt = null;
+        this.pendingRoomConfirm = null;
         this.callbacks.onRoomClosed(String(msg.reason || 'Host closed the table.'));
         return;
       }
@@ -551,11 +660,41 @@ export class WebRtcRoomClient {
     };
   }
 
+  private confirmPendingGuestRoom(roomState?: LobbyPlayer[]) {
+    if (this.pendingRoomConfirm) {
+      const c = this.pendingRoomConfirm;
+      this.pendingRoomConfirm = null;
+      this.callbacks.onRoomJoined(c.roomCode, c.peerId, c.hostId, c.hostName);
+    }
+    if (roomState) {
+      this.callbacks.onLobbySync(roomState);
+    }
+  }
+
   private handleDataMessage(payload: Record<string, unknown>) {
     const kind = String(payload.kind || '');
+    if (kind === 'PING') {
+      return;
+    }
+    if (kind === 'JOIN_REQUEST' && payload.player && this.isHost) {
+      const p = payload.player as { id: string; name: string; avatarIndex: number };
+      this.ensurePeerLink(p.id);
+      this.callbacks.onPeerJoined({
+        peerId: p.id,
+        name: p.name || 'Player',
+        avatarIndex: Number.isFinite(Number(p.avatarIndex)) ? Number(p.avatarIndex) : 0,
+        transport: this.peers.get(p.id)?.transport || 'relay',
+      });
+      return;
+    }
+    if (kind === 'JOIN_ACCEPTED') {
+      this.confirmPendingGuestRoom(payload.roomState as LobbyPlayer[] | undefined);
+      return;
+    }
     if (kind === 'LOBBY_SYNC' && payload.players) {
-      this.callbacks.onLobbySync(payload.players as LobbyPlayer[]);
+      this.confirmPendingGuestRoom(payload.players as LobbyPlayer[]);
     } else if ((kind === 'STATE_SYNC' || kind === 'GAME_START') && payload.state) {
+      this.confirmPendingGuestRoom();
       this.callbacks.onStateSync(payload.state as GameState);
     } else if (kind === 'CLIENT_ACTION' && payload.action) {
       this.callbacks.onClientAction(payload.action as ClientAction);
@@ -585,11 +724,12 @@ export class WebRtcRoomClient {
     this.sendWs({ type: 'list_rooms' });
   }
 
-  public createRoom(name: string, preferredPin?: string, inGame = false) {
+  public createRoom(name: string, preferredPin?: string, inGame = false, reclaim = false) {
     this.isHost = true;
     this.isOfflineHotspot = false;
+    this.hostName = name;
     if (preferredPin) this.roomCode = preferredPin;
-    this.sendWs({ type: 'create_room', name, preferredPin, inGame });
+    this.sendWs({ type: 'create_room', name, preferredPin, inGame, reclaim });
   }
 
   public joinRoom(
@@ -599,9 +739,22 @@ export class WebRtcRoomClient {
     rejoin = false,
     previousPeerId = ''
   ) {
+    const cleanPin = roomCode.replace(/\D/g, '').trim().slice(0, 4);
+    if (this.joinRetryTimer !== null) {
+      clearTimeout(this.joinRetryTimer);
+      this.joinRetryTimer = null;
+    }
+    this.pendingJoinAttempt = {
+      roomCode: cleanPin,
+      name,
+      avatarIndex,
+      rejoin,
+      previousPeerId,
+      retriesLeft: 2,
+    };
     this.sendWs({
       type: 'join_room',
-      roomCode,
+      roomCode: cleanPin,
       name,
       avatarIndex,
       rejoin,
@@ -616,6 +769,12 @@ export class WebRtcRoomClient {
   }
 
   public leaveRoom() {
+    if (this.joinRetryTimer !== null) {
+      clearTimeout(this.joinRetryTimer);
+      this.joinRetryTimer = null;
+    }
+    this.pendingJoinAttempt = null;
+    this.pendingRoomConfirm = null;
     this.cleanupAllPeers();
     const wasHotspot = this.isOfflineHotspot;
     this.roomCode = '';
@@ -627,6 +786,7 @@ export class WebRtcRoomClient {
   }
 
   public updateName(name: string) {
+    if (this.isHost) this.hostName = name;
     if (this.isOfflineHotspot) {
       if (!this.isHost && this.hostPeerId) {
         this.sendToPeer(this.hostPeerId, { kind: 'HOTSPOT_NAME', peerId: this.myPeerId, name });
@@ -648,6 +808,11 @@ export class WebRtcRoomClient {
       return;
     }
     this.sendWs({ type: 'update_avatar', avatarIndex });
+  }
+
+  public sendJoinAccepted(peerId: string, roomState: LobbyPlayer[]) {
+    if (!this.isHost) return;
+    this.sendToPeer(peerId, { kind: 'JOIN_ACCEPTED', roomState });
   }
 
   public broadcastLobby(players: LobbyPlayer[]) {
@@ -724,6 +889,8 @@ export class WebRtcRoomClient {
   public destroy() {
     this.closedManually = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    if (this.joinRetryTimer) clearTimeout(this.joinRetryTimer);
     this.cleanupAllPeers();
     this.ws?.close();
   }

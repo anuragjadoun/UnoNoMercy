@@ -22,6 +22,7 @@ interface RoomRecord {
   hostName: string;
   inGame: boolean;
   peers: Set<string>;
+  hostDisconnectTimer: ReturnType<typeof setTimeout> | null;
 }
 
 const PORT = Number(process.env.PORT || 3000);
@@ -64,7 +65,23 @@ function broadcastRoomList() {
   }
 }
 
-function removePeerFromRoom(peerId: string) {
+function destroyRoom(room: RoomRecord, reason: string) {
+  if (room.hostDisconnectTimer) {
+    clearTimeout(room.hostDisconnectTimer);
+    room.hostDisconnectTimer = null;
+  }
+  for (const remainingId of room.peers) {
+    const peer = clients.get(remainingId);
+    if (peer) {
+      peer.roomCode = null;
+      sendJson(peer.ws, { type: 'room_closed', reason });
+    }
+  }
+  rooms.delete(room.code);
+  broadcastRoomList();
+}
+
+function removePeerFromRoom(peerId: string, immediateHostLeave = false) {
   const client = clients.get(peerId);
   if (!client || !client.roomCode) return;
 
@@ -77,21 +94,24 @@ function removePeerFromRoom(peerId: string) {
   room.peers.delete(peerId);
 
   if (wasHost) {
-    for (const remainingId of room.peers) {
-      const peer = clients.get(remainingId);
-      if (peer) {
-        peer.roomCode = null;
-        sendJson(peer.ws, { type: 'room_closed', reason: 'Host closed the room.' });
-      }
+    if (immediateHostLeave) {
+      destroyRoom(room, 'Host closed the room.');
+    } else {
+      // 45-second grace period so switching apps on mobile to share PIN does not destroy the room
+      if (room.hostDisconnectTimer) clearTimeout(room.hostDisconnectTimer);
+      room.hostDisconnectTimer = setTimeout(() => {
+        if (rooms.get(room.code) === room) {
+          destroyRoom(room, 'Host disconnected.');
+        }
+      }, 45000);
     }
-    rooms.delete(room.code);
   } else {
     const host = clients.get(room.hostPeerId);
     if (host) {
       sendJson(host.ws, { type: 'peer_left', peerId });
     }
+    broadcastRoomList();
   }
-  broadcastRoomList();
 }
 
 async function startServer() {
@@ -138,6 +158,11 @@ async function startServer() {
 
       const type = String(msg.type || '');
 
+      if (type === 'PING') {
+        sendJson(ws, { type: 'PONG' });
+        return;
+      }
+
       if (type === 'list_rooms') {
         const openRooms = Array.from(rooms.values())
           .filter((r) => !r.inGame && r.peers.size < 8)
@@ -152,10 +177,32 @@ async function startServer() {
       }
 
       if (type === 'create_room') {
-        removePeerFromRoom(peerId);
+        removePeerFromRoom(peerId, true);
         const name = String(msg.name || 'Host').trim().slice(0, 20) || 'Host';
-        const requestedPin = String(msg.preferredPin || '').trim();
+        const requestedPin = String(msg.preferredPin || '')
+          .replace(/^nomercyuno-room-/i, '')
+          .replace(/\D/g, '')
+          .slice(0, 4);
         const isValidPin = /^\d{4}$/.test(requestedPin) && Number(requestedPin) >= 1000;
+        const reclaim = Boolean(msg.reclaim);
+        const existingRoom = isValidPin ? rooms.get(requestedPin) : undefined;
+
+        if (existingRoom && (reclaim || existingRoom.hostDisconnectTimer !== null)) {
+          if (existingRoom.hostDisconnectTimer) {
+            clearTimeout(existingRoom.hostDisconnectTimer);
+            existingRoom.hostDisconnectTimer = null;
+          }
+          existingRoom.hostPeerId = peerId;
+          existingRoom.hostName = name;
+          existingRoom.peers.add(peerId);
+          meta.name = name;
+          meta.roomCode = existingRoom.code;
+          meta.isHost = true;
+          sendJson(ws, { type: 'room_created', roomCode: existingRoom.code, peerId });
+          broadcastRoomList();
+          return;
+        }
+
         const code = isValidPin && !rooms.has(requestedPin) ? requestedPin : generateCode();
         meta.name = name;
         meta.roomCode = code;
@@ -167,6 +214,7 @@ async function startServer() {
           hostName: name,
           inGame: Boolean(msg.inGame),
           peers: new Set([peerId]),
+          hostDisconnectTimer: null,
         });
 
         sendJson(ws, { type: 'room_created', roomCode: code, peerId });
@@ -175,8 +223,12 @@ async function startServer() {
       }
 
       if (type === 'join_room') {
-        removePeerFromRoom(peerId);
-        const code = String(msg.roomCode || '').trim().toUpperCase();
+        removePeerFromRoom(peerId, true);
+        const code = String(msg.roomCode || '')
+          .trim()
+          .replace(/^nomercyuno-room-/i, '')
+          .replace(/\D/g, '')
+          .slice(0, 4);
         const name = String(msg.name || 'Player').trim().slice(0, 20) || 'Player';
         const avatarIndex = Number.isFinite(Number(msg.avatarIndex)) ? Number(msg.avatarIndex) : 0;
         const isRejoin = Boolean(msg.rejoin);
@@ -186,16 +238,22 @@ async function startServer() {
         if (!room) {
           sendJson(ws, {
             type: 'join_error',
-            message: 'Table not found. Check the 4-digit PIN and try again.',
+            code: 'peer-unavailable',
+            message:
+              "Room not found. Double-check the 4-digit PIN and make sure the host's screen is open.",
           });
           return;
         }
         if (room.inGame && !isRejoin) {
-          sendJson(ws, { type: 'join_error', message: 'Game already in progress.' });
+          sendJson(ws, { type: 'join_error', code: 'in-game', message: 'Game already in progress.' });
           return;
         }
         if (room.peers.size >= 8 && !isRejoin) {
-          sendJson(ws, { type: 'join_error', message: 'Room is full (max 8 players).' });
+          sendJson(ws, {
+            type: 'join_error',
+            code: 'room-full',
+            message: 'Room is full (max 8 players).',
+          });
           return;
         }
 
@@ -280,7 +338,7 @@ async function startServer() {
       }
 
       if (type === 'leave_room') {
-        removePeerFromRoom(peerId);
+        removePeerFromRoom(peerId, true);
         return;
       }
 
@@ -329,7 +387,7 @@ async function startServer() {
     });
 
     ws.on('close', () => {
-      removePeerFromRoom(peerId);
+      removePeerFromRoom(peerId, false);
       clients.delete(peerId);
     });
   });
