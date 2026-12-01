@@ -1,0 +1,6 @@
+{
+  "name": "letsplayuno",
+  "description": "Real-time multiplayer UNO card game over WebRTC LAN rooms with strict UNO! and CAUGHT! rules, Fisher-Yates shuffle, and zero-scroll mobile card hands.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

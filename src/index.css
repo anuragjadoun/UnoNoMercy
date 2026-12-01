@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #091d14;
+    color: #f8fafc;
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.felt-surface {
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(22, 101, 66, 0.55) 0%, rgba(11, 43, 30, 0.92) 60%, rgba(6, 24, 17, 1) 100%);
+}

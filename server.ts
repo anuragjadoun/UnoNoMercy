@@ -1,0 +1,297 @@
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { WebSocketServer, WebSocket } from 'ws';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+interface ClientMeta {
+  ws: WebSocket;
+  peerId: string;
+  name: string;
+  roomCode: string | null;
+  isHost: boolean;
+}
+
+interface RoomRecord {
+  code: string;
+  hostPeerId: string;
+  hostName: string;
+  inGame: boolean;
+  peers: Set<string>;
+}
+
+const PORT = Number(process.env.PORT || 3000);
+const clients = new Map<string, ClientMeta>();
+const rooms = new Map<string, RoomRecord>();
+
+function generateCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 5; i++) {
+    code += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return rooms.has(code) ? generateCode() : code;
+}
+
+function generatePeerId(): string {
+  return 'p_' + Math.random().toString(36).slice(2, 10);
+}
+
+function sendJson(ws: WebSocket, data: unknown) {
+  if (ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(data));
+  }
+}
+
+function broadcastRoomList() {
+  const openRooms = Array.from(rooms.values())
+    .filter((r) => !r.inGame && r.peers.size < 8)
+    .map((r) => ({
+      code: r.code,
+      hostName: r.hostName,
+      playerCount: r.peers.size,
+      maxPlayers: 8,
+    }));
+
+  for (const client of clients.values()) {
+    if (!client.roomCode) {
+      sendJson(client.ws, { type: 'rooms_list', rooms: openRooms });
+    }
+  }
+}
+
+function removePeerFromRoom(peerId: string) {
+  const client = clients.get(peerId);
+  if (!client || !client.roomCode) return;
+
+  const room = rooms.get(client.roomCode);
+  client.roomCode = null;
+  const wasHost = client.isHost;
+  client.isHost = false;
+
+  if (!room) return;
+  room.peers.delete(peerId);
+
+  if (wasHost) {
+    for (const remainingId of room.peers) {
+      const peer = clients.get(remainingId);
+      if (peer) {
+        peer.roomCode = null;
+        sendJson(peer.ws, { type: 'room_closed', reason: 'Host closed the room.' });
+      }
+    }
+    rooms.delete(room.code);
+  } else {
+    const host = clients.get(room.hostPeerId);
+    if (host) {
+      sendJson(host.ws, { type: 'peer_left', peerId });
+    }
+  }
+  broadcastRoomList();
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json());
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, rooms: rooms.size });
+  });
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  wss.on('connection', (ws) => {
+    const peerId = generatePeerId();
+    const meta: ClientMeta = {
+      ws,
+      peerId,
+      name: 'Player',
+      roomCode: null,
+      isHost: false,
+    };
+    clients.set(peerId, meta);
+
+    sendJson(ws, { type: 'welcome', peerId });
+
+    ws.on('message', (raw) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(raw.toString());
+      } catch {
+        return;
+      }
+
+      const type = String(msg.type || '');
+
+      if (type === 'list_rooms') {
+        const openRooms = Array.from(rooms.values())
+          .filter((r) => !r.inGame && r.peers.size < 8)
+          .map((r) => ({
+            code: r.code,
+            hostName: r.hostName,
+            playerCount: r.peers.size,
+            maxPlayers: 8,
+          }));
+        sendJson(ws, { type: 'rooms_list', rooms: openRooms });
+        return;
+      }
+
+      if (type === 'create_room') {
+        removePeerFromRoom(peerId);
+        const name = String(msg.name || 'Host').trim().slice(0, 20) || 'Host';
+        const code = generateCode();
+        meta.name = name;
+        meta.roomCode = code;
+        meta.isHost = true;
+
+        rooms.set(code, {
+          code,
+          hostPeerId: peerId,
+          hostName: name,
+          inGame: false,
+          peers: new Set([peerId]),
+        });
+
+        sendJson(ws, { type: 'room_created', roomCode: code, peerId });
+        broadcastRoomList();
+        return;
+      }
+
+      if (type === 'join_room') {
+        removePeerFromRoom(peerId);
+        const code = String(msg.roomCode || '').trim().toUpperCase();
+        const name = String(msg.name || 'Player').trim().slice(0, 20) || 'Player';
+        const room = rooms.get(code);
+
+        if (!room) {
+          sendJson(ws, { type: 'join_error', message: `Room "${code}" not found.` });
+          return;
+        }
+        if (room.inGame) {
+          sendJson(ws, { type: 'join_error', message: 'Game already in progress.' });
+          return;
+        }
+        if (room.peers.size >= 8) {
+          sendJson(ws, { type: 'join_error', message: 'Room is full (max 8 players).' });
+          return;
+        }
+
+        meta.name = name;
+        meta.roomCode = code;
+        meta.isHost = false;
+        room.peers.add(peerId);
+
+        sendJson(ws, {
+          type: 'room_joined',
+          roomCode: code,
+          peerId,
+          hostPeerId: room.hostPeerId,
+          hostName: room.hostName,
+        });
+
+        const host = clients.get(room.hostPeerId);
+        if (host) {
+          sendJson(host.ws, {
+            type: 'peer_joined',
+            peerId,
+            name,
+          });
+        }
+        broadcastRoomList();
+        return;
+      }
+
+      if (type === 'set_room_in_game') {
+        if (meta.roomCode && meta.isHost) {
+          const room = rooms.get(meta.roomCode);
+          if (room) {
+            room.inGame = Boolean(msg.inGame);
+            broadcastRoomList();
+          }
+        }
+        return;
+      }
+
+      if (type === 'leave_room') {
+        removePeerFromRoom(peerId);
+        return;
+      }
+
+      if (type === 'signal') {
+        const targetId = String(msg.targetPeerId || '');
+        const target = clients.get(targetId);
+        if (target && target.roomCode === meta.roomCode) {
+          sendJson(target.ws, {
+            type: 'signal',
+            fromPeerId: peerId,
+            signal: msg.signal,
+          });
+        }
+        return;
+      }
+
+      if (type === 'relay') {
+        const targetId = String(msg.targetPeerId || '');
+        if (targetId === 'ALL' && meta.roomCode) {
+          const room = rooms.get(meta.roomCode);
+          if (room) {
+            for (const id of room.peers) {
+              if (id !== peerId) {
+                const target = clients.get(id);
+                if (target) {
+                  sendJson(target.ws, {
+                    type: 'relay',
+                    fromPeerId: peerId,
+                    payload: msg.payload,
+                  });
+                }
+              }
+            }
+          }
+        } else {
+          const target = clients.get(targetId);
+          if (target && target.roomCode === meta.roomCode) {
+            sendJson(target.ws, {
+              type: 'relay',
+              fromPeerId: peerId,
+              payload: msg.payload,
+            });
+          }
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      removePeerFromRoom(peerId);
+      clients.delete(peerId);
+    });
+  });
+
+  const isProd = process.env.NODE_ENV === 'production';
+  const distDir = path.resolve(__dirname, 'dist');
+
+  if (!isProd || !fs.existsSync(distDir)) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(distDir));
+    app.get('*splat', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`letsplayuno server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
