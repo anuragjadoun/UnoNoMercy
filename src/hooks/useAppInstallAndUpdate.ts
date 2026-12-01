@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -17,10 +17,6 @@ export function useAppInstallAndUpdate() {
     );
   });
   const [isIOS, setIsIOS] = useState(false);
-  const [updateAvailable, setUpdateAvailable] = useState(false);
-
-  const initialVersionRef = useRef<string | null>(null);
-  const hadControllerRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -61,86 +57,30 @@ export function useAppInstallAndUpdate() {
     };
   }, []);
 
+  // Silent background PWA update registration (skipWaiting + clients.claim in sw.js, zero UI banner)
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const checkServerVersion = async () => {
-      try {
-        const res = await fetch('/api/version', { cache: 'no-store' });
-        if (!res.ok) return;
-        const data = (await res.json()) as { version?: string };
-        if (!data.version) return;
-        if (initialVersionRef.current === null) {
-          initialVersionRef.current = data.version;
-        } else if (initialVersionRef.current !== data.version) {
-          setUpdateAvailable(true);
-        }
-      } catch {
-        // Offline or network transient; skip silently
-      }
-    };
-
-    checkServerVersion();
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
     let regRef: ServiceWorkerRegistration | null = null;
 
-    if ('serviceWorker' in navigator) {
-      hadControllerRef.current = Boolean(navigator.serviceWorker.controller);
-
-      const onControllerChange = () => {
-        if (hadControllerRef.current) {
-          setUpdateAvailable(true);
-        } else {
-          hadControllerRef.current = true;
-        }
-      };
-
-      navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
-
-      navigator.serviceWorker
-        .register('/sw.js', { updateViaCache: 'none' })
-        .then((reg) => {
-          regRef = reg;
-          reg.update().catch(() => {});
-          reg.addEventListener('updatefound', () => {
-            const installing = reg.installing;
-            if (!installing) return;
-            installing.addEventListener('statechange', () => {
-              if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-                setUpdateAvailable(true);
-              }
-            });
-          });
-        })
-        .catch(() => {});
-
-      const onVisibilityChange = () => {
-        if (document.visibilityState === 'visible') {
-          regRef?.update().catch(() => {});
-          checkServerVersion();
-        }
-      };
-
-      document.addEventListener('visibilitychange', onVisibilityChange);
-      const interval = window.setInterval(() => {
-        regRef?.update().catch(() => {});
-        checkServerVersion();
-      }, 45000);
-
-      return () => {
-        navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
-        document.removeEventListener('visibilitychange', onVisibilityChange);
-        window.clearInterval(interval);
-      };
-    }
+    navigator.serviceWorker
+      .register('/sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        regRef = reg;
+        reg.update().catch(() => {});
+      })
+      .catch(() => {});
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        checkServerVersion();
+        regRef?.update().catch(() => {});
       }
     };
+
     document.addEventListener('visibilitychange', onVisibilityChange);
-    const interval = window.setInterval(checkServerVersion, 45000);
+    const interval = window.setInterval(() => {
+      regRef?.update().catch(() => {});
+    }, 60000);
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -164,16 +104,10 @@ export function useAppInstallAndUpdate() {
     return 'manual-guide';
   }, [deferredPrompt, isIOS]);
 
-  const applyUpdate = useCallback(() => {
-    window.location.reload();
-  }, []);
-
   return {
     isStandalone,
     isIOS,
     hasNativePrompt: Boolean(deferredPrompt),
-    updateAvailable,
     triggerInstall,
-    applyUpdate,
   };
 }

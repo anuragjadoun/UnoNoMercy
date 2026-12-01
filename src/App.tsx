@@ -4,7 +4,6 @@ import {
   ClientAction,
   GameState,
   LobbyPlayer,
-  TransportKind,
 } from './types/uno';
 import {
   applyCallUno,
@@ -17,10 +16,9 @@ import {
   chooseBotMove,
   createInitialGameState,
 } from './engine/unoEngine';
-import { WebRtcRoomClient } from './net/webrtcRoom';
+import { ConnectionStatus, MqttRoomClient } from './net/mqttRoom';
 import { ConnectionMode, LobbyScreen } from './components/LobbyScreen';
 import { GameTable } from './components/GameTable';
-import { UpdateBanner } from './components/UpdateBanner';
 import { SplashScreen } from './components/SplashScreen';
 import { ANIMAL_MASCOTS, pickUniqueAvatarIndex } from './components/PlayerAvatar';
 import { useAppInstallAndUpdate } from './hooks/useAppInstallAndUpdate';
@@ -67,7 +65,7 @@ function clearSavedSessionStorage() {
 }
 
 export default function App() {
-  const { isStandalone, updateAvailable, triggerInstall, applyUpdate } = useAppInstallAndUpdate();
+  const { isStandalone, triggerInstall } = useAppInstallAndUpdate();
   const [showSplash, setShowSplash] = useState(true);
 
   const [playerName, setPlayerName] = useState<string>(() => {
@@ -93,7 +91,7 @@ export default function App() {
     }
     return 'quick_pin';
   });
-  const [wsConnected, setWsConnected] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [isHotspotRoom, setIsHotspotRoom] = useState(false);
   const [myId, setMyId] = useState<string>('');
@@ -107,15 +105,13 @@ export default function App() {
   const [localError, setLocalError] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
 
-  const clientRef = useRef<WebRtcRoomClient | null>(null);
+  const clientRef = useRef<MqttRoomClient | null>(null);
   const gameStateRef = useRef<GameState | null>(null);
   const lobbyPlayersRef = useRef<LobbyPlayer[]>([]);
   const isHostRef = useRef(false);
   const myIdRef = useRef('');
   const avatarIndexRef = useRef(avatarIndex);
   const lastAlertIdRef = useRef<number>(0);
-  const joinTimeoutRef = useRef<number | null>(null);
-  const createTimeoutRef = useRef<number | null>(null);
 
   // 4-second startup animation timer
   useEffect(() => {
@@ -164,20 +160,6 @@ export default function App() {
       // Ignore storage failures
     }
   }, [roomCode, isHotspotRoom, myId, isHost, playerName, avatarIndex, lobbyPlayers, gameState]);
-
-  const clearJoinTimeout = useCallback(() => {
-    if (joinTimeoutRef.current !== null) {
-      window.clearTimeout(joinTimeoutRef.current);
-      joinTimeoutRef.current = null;
-    }
-  }, []);
-
-  const clearCreateTimeout = useCallback(() => {
-    if (createTimeoutRef.current !== null) {
-      window.clearTimeout(createTimeoutRef.current);
-      createTimeoutRef.current = null;
-    }
-  }, []);
 
   const handleChangeName = (name: string) => {
     setPlayerName(name);
@@ -297,15 +279,11 @@ export default function App() {
 
   // Initialize room client once
   useEffect(() => {
-    const client = new WebRtcRoomClient({
-      onConnectionStatus: (connected) => {
-        setWsConnected(connected);
-      },
-      onRoomsList: () => {
-        // Open rooms list intentionally hidden for a cleaner home lobby
+    const client = new MqttRoomClient({
+      onConnectionStatus: (status) => {
+        setConnectionStatus(status);
       },
       onRoomCreated: (code, peerId) => {
-        clearCreateTimeout();
         setIsCreatingRoom(false);
         setJoinError(null);
         setRoomCode(code);
@@ -320,7 +298,7 @@ export default function App() {
         setLobbyPlayers((prev) => {
           const cleanName = (window.localStorage.getItem('uno_player_name') || 'Host').trim() || 'Host';
           if (prev.length === 0) {
-            return [
+            const initial: LobbyPlayer[] = [
               {
                 id: peerId,
                 name: cleanName,
@@ -330,13 +308,13 @@ export default function App() {
                 transport: 'host',
               },
             ];
+            window.setTimeout(() => clientRef.current?.broadcastLobby(initial), 40);
+            return initial;
           }
           const updated = prev.map((p) =>
             p.isHost || p.id === prevId ? { ...p, id: peerId } : p
           );
-          if (updated.length > 1) {
-            window.setTimeout(() => clientRef.current?.broadcastLobby(updated), 80);
-          }
+          window.setTimeout(() => clientRef.current?.broadcastLobby(updated), 40);
           return updated;
         });
 
@@ -352,8 +330,11 @@ export default function App() {
           commitHostState(updatedGame);
         }
       },
+      onCreateError: (message) => {
+        setIsCreatingRoom(false);
+        setJoinError(message);
+      },
       onRoomJoined: (code, peerId, hostId, hostName) => {
-        clearJoinTimeout();
         setIsJoining(false);
         setJoinError(null);
         setRoomCode(code);
@@ -379,13 +360,10 @@ export default function App() {
         });
       },
       onJoinError: (message) => {
-        clearJoinTimeout();
         setIsJoining(false);
         setJoinError(message);
       },
       onRoomClosed: (reason) => {
-        clearJoinTimeout();
-        clearCreateTimeout();
         setIsCreatingRoom(false);
         setIsJoining(false);
         clearSavedSessionStorage();
@@ -402,8 +380,8 @@ export default function App() {
         setLobbyPlayers((prev) => {
           if (prev.some((p) => p.id === peer.peerId)) {
             window.setTimeout(() => {
-              clientRef.current?.sendJoinAccepted(peer.peerId, prev);
-            }, 60);
+              clientRef.current?.broadcastLobby(prev);
+            }, 40);
             return prev;
           }
           const assignedAvatar = pickUniqueAvatarIndex(
@@ -422,9 +400,8 @@ export default function App() {
             },
           ];
           window.setTimeout(() => {
-            clientRef.current?.sendJoinAccepted(peer.peerId, updated);
             clientRef.current?.broadcastLobby(updated);
-          }, 80);
+          }, 40);
           return updated;
         });
       },
@@ -446,7 +423,7 @@ export default function App() {
                   : p
               ),
             };
-            window.setTimeout(() => commitHostState(restored), 120);
+            window.setTimeout(() => commitHostState(restored), 80);
           }
         }
         setLobbyPlayers((prev) => {
@@ -466,7 +443,7 @@ export default function App() {
               transport: peer.transport,
             },
           ];
-          window.setTimeout(() => clientRef.current?.broadcastLobby(updated), 120);
+          window.setTimeout(() => clientRef.current?.broadcastLobby(updated), 80);
           return updated;
         });
       },
@@ -487,11 +464,6 @@ export default function App() {
           clientRef.current?.broadcastLobby(updated);
           return updated;
         });
-      },
-      onPeerTransportUpdated: (peerId, transport: TransportKind) => {
-        setLobbyPlayers((prev) =>
-          prev.map((p) => (p.id === peerId ? { ...p, transport } : p))
-        );
       },
       onPeerLeft: (peerId) => {
         setLobbyPlayers((prev) => {
@@ -539,11 +511,9 @@ export default function App() {
 
     clientRef.current = client;
     return () => {
-      clearJoinTimeout();
-      clearCreateTimeout();
       client.destroy();
     };
-  }, [clearCreateTimeout, clearJoinTimeout, commitHostState, processHostAction]);
+  }, [commitHostState, processHostAction]);
 
   // Play sound effects on state transitions
   useEffect(() => {
@@ -664,16 +634,9 @@ export default function App() {
     setSavedSession(null);
     setIsHotspotRoom(false);
     setIsCreatingRoom(true);
-    clearCreateTimeout();
-    createTimeoutRef.current = window.setTimeout(() => {
-      setIsCreatingRoom(false);
-      setJoinError(
-        'Could not create room right now. Check your internet connection or try Direct Offline Link.'
-      );
-    }, 10000);
 
     const requestedPin = String(1000 + Math.floor(Math.random() * 9000));
-    clientRef.current?.createRoom(cleanName, requestedPin, false);
+    void clientRef.current?.createRoom(requestedPin, false);
   };
 
   const handleCreateDirectHotspotRoom = () => {
@@ -711,14 +674,7 @@ export default function App() {
     setJoinError(null);
     setIsHotspotRoom(false);
     setIsJoining(true);
-    clearJoinTimeout();
-    joinTimeoutRef.current = window.setTimeout(() => {
-      setIsJoining(false);
-      setJoinError(
-        "Room not found. Double-check the 4-digit PIN and make sure the host's screen is open."
-      );
-    }, 10000);
-    clientRef.current?.joinRoom(cleanPin, cleanName, avatarIndex);
+    void clientRef.current?.joinRoom(cleanPin, cleanName, avatarIndex);
   };
 
   const handleRejoinSession = () => {
@@ -737,25 +693,16 @@ export default function App() {
       setGameState(savedSession.gameState);
       gameStateRef.current = savedSession.gameState;
       setSavedSession(null);
-      clientRef.current?.createRoom(
-        cleanName,
+      void clientRef.current?.createRoom(
         savedSession.roomCode,
-        Boolean(savedSession.gameState),
-        true
+        Boolean(savedSession.gameState)
       );
       return;
     }
 
     setIsHotspotRoom(false);
     setIsJoining(true);
-    clearJoinTimeout();
-    joinTimeoutRef.current = window.setTimeout(() => {
-      setIsJoining(false);
-      setJoinError(
-        "Room not found. Double-check the 4-digit PIN and make sure the host's screen is open."
-      );
-    }, 10000);
-    clientRef.current?.joinRoom(
+    void clientRef.current?.joinRoom(
       savedSession.roomCode,
       cleanName,
       savedSession.avatarIndex,
@@ -791,8 +738,6 @@ export default function App() {
   };
 
   const handleLeaveRoom = () => {
-    clearJoinTimeout();
-    clearCreateTimeout();
     setIsCreatingRoom(false);
     setIsJoining(false);
     clearSavedSessionStorage();
@@ -869,69 +814,63 @@ export default function App() {
 
   if (gameState && roomCode) {
     return (
-      <>
-        <UpdateBanner visible={updateAvailable} onUpdate={applyUpdate} />
-        <GameTable
-          state={gameState}
-          myId={myId}
-          isHost={isHost}
-          muted={muted}
-          localError={localError}
-          onToggleMute={handleToggleMute}
-          onLeaveRoom={handleLeaveRoom}
-          onPlayCard={(cardId: string, chosenColor?: CardColor, swapTargetId?: string) =>
-            dispatchAction({ type: 'PLAY_CARD', playerId: myId, cardId, chosenColor, swapTargetId })
-          }
-          onPlayCombo={(cardIds: string[], swapTargetId?: string) =>
-            dispatchAction({ type: 'PLAY_COMBO', playerId: myId, cardIds, swapTargetId })
-          }
-          onDrawCard={() => dispatchAction({ type: 'DRAW_CARD', playerId: myId })}
-          onPassTurn={() => dispatchAction({ type: 'PASS_TURN', playerId: myId })}
-          onCallUno={() => dispatchAction({ type: 'CALL_UNO', playerId: myId })}
-          onCatchUno={() => dispatchAction({ type: 'CATCH_UNO', playerId: myId })}
-          onRoulettePickColor={(chosenColor: CardColor) =>
-            dispatchAction({ type: 'ROULETTE_PICK_COLOR', playerId: myId, chosenColor })
-          }
-          onPlayAgain={handlePlayAgain}
-        />
-      </>
+      <GameTable
+        state={gameState}
+        myId={myId}
+        isHost={isHost}
+        muted={muted}
+        localError={localError}
+        onToggleMute={handleToggleMute}
+        onLeaveRoom={handleLeaveRoom}
+        onPlayCard={(cardId: string, chosenColor?: CardColor, swapTargetId?: string) =>
+          dispatchAction({ type: 'PLAY_CARD', playerId: myId, cardId, chosenColor, swapTargetId })
+        }
+        onPlayCombo={(cardIds: string[], swapTargetId?: string) =>
+          dispatchAction({ type: 'PLAY_COMBO', playerId: myId, cardIds, swapTargetId })
+        }
+        onDrawCard={() => dispatchAction({ type: 'DRAW_CARD', playerId: myId })}
+        onPassTurn={() => dispatchAction({ type: 'PASS_TURN', playerId: myId })}
+        onCallUno={() => dispatchAction({ type: 'CALL_UNO', playerId: myId })}
+        onCatchUno={() => dispatchAction({ type: 'CATCH_UNO', playerId: myId })}
+        onRoulettePickColor={(chosenColor: CardColor) =>
+          dispatchAction({ type: 'ROULETTE_PICK_COLOR', playerId: myId, chosenColor })
+        }
+        onPlayAgain={handlePlayAgain}
+      />
     );
   }
 
   return (
-    <>
-      <UpdateBanner visible={updateAvailable} onUpdate={applyUpdate} />
-      <LobbyScreen
-        playerName={playerName}
-        avatarIndex={avatarIndex}
-        onChangeName={handleChangeName}
-        onChangeAvatar={handleChangeAvatar}
-        connectionMode={connectionMode}
-        onChangeConnectionMode={setConnectionMode}
-        roomCode={roomCode}
-        isHotspotRoom={isHotspotRoom}
-        isHost={isHost}
-        lobbyPlayers={lobbyPlayers}
-        connected={wsConnected}
-        isCreatingRoom={isCreatingRoom}
-        isJoining={isJoining}
-        joinError={joinError}
-        savedSession={savedSession ? { roomCode: savedSession.roomCode } : null}
-        onRejoinSession={handleRejoinSession}
-        onClearSavedSession={handleClearSavedSession}
-        isStandalone={isStandalone}
-        onInstallApp={triggerInstall}
-        onCreateRoom={handleCreateRoom}
-        onCreateDirectHotspotRoom={handleCreateDirectHotspotRoom}
-        onJoinRoom={handleJoinRoom}
-        onCreateHotspotInvite={handleCreateHotspotInvite}
-        onAcceptHotspotReply={handleAcceptHotspotReply}
-        onJoinHotspotInvite={handleJoinHotspotInvite}
-        onLeaveRoom={handleLeaveRoom}
-        onAddBot={handleAddBot}
-        onRemoveBot={handleRemoveBot}
-        onStartGame={handleStartGame}
-      />
-    </>
+    <LobbyScreen
+      playerName={playerName}
+      avatarIndex={avatarIndex}
+      onChangeName={handleChangeName}
+      onChangeAvatar={handleChangeAvatar}
+      connectionMode={connectionMode}
+      onChangeConnectionMode={setConnectionMode}
+      roomCode={roomCode}
+      isHotspotRoom={isHotspotRoom}
+      isHost={isHost}
+      lobbyPlayers={lobbyPlayers}
+      connectionStatus={connectionStatus}
+      isCreatingRoom={isCreatingRoom}
+      isJoining={isJoining}
+      joinError={joinError}
+      savedSession={savedSession ? { roomCode: savedSession.roomCode } : null}
+      onRejoinSession={handleRejoinSession}
+      onClearSavedSession={handleClearSavedSession}
+      isStandalone={isStandalone}
+      onInstallApp={triggerInstall}
+      onCreateRoom={handleCreateRoom}
+      onCreateDirectHotspotRoom={handleCreateDirectHotspotRoom}
+      onJoinRoom={handleJoinRoom}
+      onCreateHotspotInvite={handleCreateHotspotInvite}
+      onAcceptHotspotReply={handleAcceptHotspotReply}
+      onJoinHotspotInvite={handleJoinHotspotInvite}
+      onLeaveRoom={handleLeaveRoom}
+      onAddBot={handleAddBot}
+      onRemoveBot={handleRemoveBot}
+      onStartGame={handleStartGame}
+    />
   );
 }

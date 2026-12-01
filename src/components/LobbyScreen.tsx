@@ -19,6 +19,7 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { LobbyPlayer } from '../types/uno';
+import { ConnectionStatus } from '../net/mqttRoom';
 import { InstallOutcome } from '../hooks/useAppInstallAndUpdate';
 import { ANIMAL_MASCOTS, PlayerAvatar } from './PlayerAvatar';
 
@@ -35,7 +36,7 @@ interface LobbyScreenProps {
   isHotspotRoom: boolean;
   isHost: boolean;
   lobbyPlayers: LobbyPlayer[];
-  connected: boolean;
+  connectionStatus: ConnectionStatus;
   isCreatingRoom: boolean;
   isJoining: boolean;
   joinError: string | null;
@@ -81,7 +82,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   isHotspotRoom,
   isHost,
   lobbyPlayers,
-  connected,
+  connectionStatus,
   isCreatingRoom,
   isJoining,
   joinError,
@@ -384,7 +385,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             className="shrink-0 min-h-[48px] inline-flex items-center justify-center gap-1.5 px-4 sm:px-5 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#fbbf24] active:scale-[0.98] text-[#0B0E14] font-display font-extrabold text-xs sm:text-sm disabled:opacity-45 transition-all cursor-pointer whitespace-nowrap"
           >
             {isJoining ? (
-              <span>Connecting to table...</span>
+              <span>Joining...</span>
             ) : (
               <>
                 <span>Join</span>
@@ -629,9 +630,23 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <span className="font-display font-black text-2xl tracking-tight text-white whitespace-nowrap shrink-0">
           NoMercy<span className="text-[#E52521]">Uno</span>
         </span>
-        <div className="flex items-center gap-1.5 text-xs text-slate-300 whitespace-nowrap shrink-0">
-          <Wifi className={`w-3.5 h-3.5 ${connected ? 'text-[#F59E0B]' : 'text-slate-500'}`} />
-          <span>{connected ? 'Wi-Fi Ready' : 'Connecting...'}</span>
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0">
+          <span
+            className={`w-2.5 h-2.5 rounded-full ${
+              connectionStatus === 'online'
+                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]'
+                : connectionStatus === 'connecting'
+                ? 'bg-[#F59E0B] animate-pulse'
+                : 'bg-[#E52521]'
+            }`}
+          />
+          <span>
+            {connectionStatus === 'online'
+              ? 'Online'
+              : connectionStatus === 'connecting'
+              ? 'Connecting...'
+              : 'Offline'}
+          </span>
         </div>
       </header>
 
@@ -737,7 +752,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     onClick={() => setShowDirectOffline((v) => !v)}
                     className="w-full flex items-center justify-between gap-2 py-2 text-xs font-bold text-[#F59E0B] hover:text-[#fbbf24] cursor-pointer"
                   >
-                    <span>No Internet? Direct Offline Link</span>
+                    <span>Playing Offline (Zero Data)?</span>
                     {showDirectOffline ? (
                       <ChevronUp className="w-4 h-4 shrink-0" />
                     ) : (
