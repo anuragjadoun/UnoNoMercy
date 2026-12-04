@@ -22,7 +22,11 @@ export interface RoomClientCallbacks {
   onPeerNameUpdated: (peerId: string, name: string) => void;
   onPeerAvatarUpdated: (peerId: string, avatarIndex: number) => void;
   onPeerLeft: (peerId: string) => void;
-  onLobbySync: (players: LobbyPlayer[], bonusZeroSevenEnabled?: boolean) => void;
+  onLobbySync: (
+    players: LobbyPlayer[],
+    bonusZeroSevenEnabled?: boolean,
+    turnTimerEnabled?: boolean
+  ) => void;
   onStateSync: (state: GameState) => void;
   onClientAction: (action: ClientAction) => void;
   onActionError: (message: string) => void;
@@ -116,6 +120,7 @@ export class MqttRoomClient {
   private lobbyBroadcastTimer: number | null = null;
   private latestLobbyPlayers: LobbyPlayer[] = [];
   private latestBonusZeroSevenEnabled = true;
+  private latestTurnTimerEnabled = false;
   private latestGameState: GameState | null = null;
   private txSeq = 0;
   private lastHostSeq = -1;
@@ -343,6 +348,7 @@ export class MqttRoomClient {
       status: 'lobby',
       players: this.latestLobbyPlayers,
       bonusZeroSevenEnabled: this.latestBonusZeroSevenEnabled,
+      turnTimerEnabled: this.latestTurnTimerEnabled,
     });
   }
 
@@ -547,11 +553,18 @@ export class MqttRoomClient {
     });
   }
 
-  public broadcastLobby(players: LobbyPlayer[], bonusZeroSevenEnabled?: boolean) {
+  public broadcastLobby(
+    players: LobbyPlayer[],
+    bonusZeroSevenEnabled?: boolean,
+    turnTimerEnabled?: boolean
+  ) {
     if (!this.isHost) return;
     this.latestLobbyPlayers = players;
     if (typeof bonusZeroSevenEnabled === 'boolean') {
       this.latestBonusZeroSevenEnabled = bonusZeroSevenEnabled;
+    }
+    if (typeof turnTimerEnabled === 'boolean') {
+      this.latestTurnTimerEnabled = turnTimerEnabled;
     }
     if (this.isOfflineHotspot) {
       this.broadcastToHotspotPeers({
@@ -560,6 +573,7 @@ export class MqttRoomClient {
         status: 'lobby',
         players,
         bonusZeroSevenEnabled: this.latestBonusZeroSevenEnabled,
+        turnTimerEnabled: this.latestTurnTimerEnabled,
       });
       return;
     }
@@ -742,7 +756,9 @@ export class MqttRoomClient {
       }
       const bonusFlag =
         typeof msg.bonusZeroSevenEnabled === 'boolean' ? msg.bonusZeroSevenEnabled : undefined;
-      this.callbacks.onLobbySync(players, bonusFlag);
+      const timerFlag =
+        typeof msg.turnTimerEnabled === 'boolean' ? msg.turnTimerEnabled : undefined;
+      this.callbacks.onLobbySync(players, bonusFlag, timerFlag);
       return;
     }
 

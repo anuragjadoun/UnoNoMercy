@@ -55,6 +55,11 @@ class SoundEffects {
     this.beep(180, 0.09, 'square', 0.05);
   }
 
+  turnTimeout() {
+    this.beep(330, 0.09, 'triangle', 0.08);
+    this.beep(240, 0.14, 'triangle', 0.08, 0.09);
+  }
+
   winFanfare() {
     this.beep(523.25, 0.12, 'triangle', 0.09, 0);
     this.beep(659.25, 0.12, 'triangle', 0.09, 0.1);

@@ -39,6 +39,8 @@ interface LobbyScreenProps {
   lobbyPlayers: LobbyPlayer[];
   bonusZeroSevenEnabled: boolean;
   onToggleBonusZeroSeven: () => void;
+  turnTimerEnabled: boolean;
+  onToggleTurnTimer: () => void;
   connectionStatus: ConnectionStatus;
   isCreatingRoom: boolean;
   isJoining: boolean;
@@ -87,6 +89,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   lobbyPlayers,
   bonusZeroSevenEnabled,
   onToggleBonusZeroSeven,
+  turnTimerEnabled,
+  onToggleTurnTimer,
   connectionStatus,
   isCreatingRoom,
   isJoining,
@@ -613,6 +617,47 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     }`}
                   >
                     0 &amp; 7 Bonus Rules: {bonusZeroSevenEnabled ? 'ON' : 'OFF'}
+                  </span>
+                )}
+              </div>
+
+              {/* 10s Turn Timer Toggle (Host) / Read-Only Status (Guests) */}
+              <div className="p-3.5 rounded-xl bg-[#0B0E14] border border-white/[0.08] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-white">10s Turn Timer</p>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Auto-skip turn if no card is played within 10 seconds
+                  </p>
+                </div>
+
+                {isHost ? (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={turnTimerEnabled}
+                    aria-label="Toggle 10s Turn Timer"
+                    onClick={onToggleTurnTimer}
+                    className={`relative shrink-0 inline-flex items-center w-14 h-8 rounded-full transition-colors cursor-pointer border ${
+                      turnTimerEnabled
+                        ? 'bg-[#F59E0B] border-[#fbbf24]'
+                        : 'bg-[#151A24] border-white/20'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block w-6 h-6 rounded-full bg-white shadow-sm transition-transform ${
+                        turnTimerEnabled ? 'translate-x-7' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                ) : (
+                  <span
+                    className={`shrink-0 px-2.5 py-1 rounded-lg font-mono text-xs font-bold border ${
+                      turnTimerEnabled
+                        ? 'bg-[#F59E0B]/15 border-[#F59E0B]/40 text-[#F59E0B]'
+                        : 'bg-[#151A24] border-white/15 text-slate-300'
+                    }`}
+                  >
+                    10s Turn Timer: {turnTimerEnabled ? 'ON' : 'OFF'}
                   </span>
                 )}
               </div>

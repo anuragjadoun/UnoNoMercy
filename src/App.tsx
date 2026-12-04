@@ -13,6 +13,7 @@ import {
   applyPlayCard,
   applyPlayCombo,
   applyRoulettePickColor,
+  applyTurnTimeout,
   chooseBotMove,
   createInitialGameState,
 } from './engine/unoEngine';
@@ -98,6 +99,7 @@ export default function App() {
   const [isHost, setIsHost] = useState(false);
   const [lobbyPlayers, setLobbyPlayers] = useState<LobbyPlayer[]>([]);
   const [bonusZeroSevenEnabled, setBonusZeroSevenEnabled] = useState<boolean>(true);
+  const [turnTimerEnabled, setTurnTimerEnabled] = useState<boolean>(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isCreatingRoom, setIsCreatingRoom] = useState(false);
   const [isJoining, setIsJoining] = useState(false);
@@ -110,6 +112,7 @@ export default function App() {
   const gameStateRef = useRef<GameState | null>(null);
   const lobbyPlayersRef = useRef<LobbyPlayer[]>([]);
   const bonusZeroSevenRef = useRef<boolean>(true);
+  const turnTimerRef = useRef<boolean>(false);
   const isHostRef = useRef(false);
   const myIdRef = useRef('');
   const avatarIndexRef = useRef(avatarIndex);
@@ -134,6 +137,10 @@ export default function App() {
   useEffect(() => {
     bonusZeroSevenRef.current = bonusZeroSevenEnabled;
   }, [bonusZeroSevenEnabled]);
+
+  useEffect(() => {
+    turnTimerRef.current = turnTimerEnabled;
+  }, [turnTimerEnabled]);
 
   useEffect(() => {
     isHostRef.current = isHost;
@@ -315,7 +322,12 @@ export default function App() {
               },
             ];
             window.setTimeout(
-              () => clientRef.current?.broadcastLobby(initial, bonusZeroSevenRef.current),
+              () =>
+                clientRef.current?.broadcastLobby(
+                  initial,
+                  bonusZeroSevenRef.current,
+                  turnTimerRef.current
+                ),
               40
             );
             return initial;
@@ -324,7 +336,12 @@ export default function App() {
             p.isHost || p.id === prevId ? { ...p, id: peerId } : p
           );
           window.setTimeout(
-            () => clientRef.current?.broadcastLobby(updated, bonusZeroSevenRef.current),
+            () =>
+              clientRef.current?.broadcastLobby(
+                updated,
+                bonusZeroSevenRef.current,
+                turnTimerRef.current
+              ),
             40
           );
           return updated;
@@ -388,6 +405,8 @@ export default function App() {
         setLobbyPlayers([]);
         setBonusZeroSevenEnabled(true);
         bonusZeroSevenRef.current = true;
+        setTurnTimerEnabled(false);
+        turnTimerRef.current = false;
         setJoinError(reason);
       },
       onPeerJoined: (peer) => {
@@ -496,11 +515,15 @@ export default function App() {
           commitHostState(updated);
         }
       },
-      onLobbySync: (players, bonusFlag) => {
+      onLobbySync: (players, bonusFlag, timerFlag) => {
         setLobbyPlayers(players);
         if (!isHostRef.current && typeof bonusFlag === 'boolean') {
           setBonusZeroSevenEnabled(bonusFlag);
           bonusZeroSevenRef.current = bonusFlag;
+        }
+        if (!isHostRef.current && typeof timerFlag === 'boolean') {
+          setTurnTimerEnabled(timerFlag);
+          turnTimerRef.current = timerFlag;
         }
         const me = players.find((p) => p.id === myIdRef.current);
         if (me) {
@@ -550,6 +573,9 @@ export default function App() {
       case 'win':
         soundFx.winFanfare();
         break;
+      case 'timeout':
+        soundFx.turnTimeout();
+        break;
       default:
         if (gameState.alert.text.includes('drew')) {
           soundFx.drawCard();
@@ -559,6 +585,25 @@ export default function App() {
         break;
     }
   }, [gameState?.alert]);
+
+  // Host-authoritative 10-second turn timeout enforcement (when Turn Timer is ON)
+  useEffect(() => {
+    if (!isHost || !gameState || gameState.phase !== 'PLAYING' || !gameState.turnTimerEnabled) {
+      return;
+    }
+    const activeTurnId = gameState.turnId;
+    const timer = window.setTimeout(() => {
+      const latest = gameStateRef.current;
+      if (!latest || latest.phase !== 'PLAYING' || !latest.turnTimerEnabled) return;
+      if (latest.turnId !== activeTurnId) return;
+      const next = applyTurnTimeout(latest, activeTurnId);
+      if (next !== latest) {
+        commitHostState(next);
+      }
+    }, 10000);
+
+    return () => window.clearTimeout(timer);
+  }, [isHost, gameState?.phase, gameState?.turnTimerEnabled, gameState?.turnId, commitHostState]);
 
   // Host executes Bot turns (including Color Roulette picks) automatically
   useEffect(() => {
@@ -769,6 +814,8 @@ export default function App() {
     setLobbyPlayers([]);
     setBonusZeroSevenEnabled(true);
     bonusZeroSevenRef.current = true;
+    setTurnTimerEnabled(false);
+    turnTimerRef.current = false;
   };
 
   const handleAddBot = () => {
@@ -786,7 +833,7 @@ export default function App() {
     };
     setLobbyPlayers((prev) => {
       const updated = [...prev, bot];
-      clientRef.current?.broadcastLobby(updated);
+      clientRef.current?.broadcastLobby(updated, bonusZeroSevenRef.current, turnTimerRef.current);
       return updated;
     });
   };
@@ -795,7 +842,7 @@ export default function App() {
     if (!isHost) return;
     setLobbyPlayers((prev) => {
       const updated = prev.filter((p) => p.id !== botId);
-      clientRef.current?.broadcastLobby(updated);
+      clientRef.current?.broadcastLobby(updated, bonusZeroSevenRef.current, turnTimerRef.current);
       return updated;
     });
   };
@@ -805,7 +852,17 @@ export default function App() {
     setBonusZeroSevenEnabled((prev) => {
       const next = !prev;
       bonusZeroSevenRef.current = next;
-      clientRef.current?.broadcastLobby(lobbyPlayersRef.current, next);
+      clientRef.current?.broadcastLobby(lobbyPlayersRef.current, next, turnTimerRef.current);
+      return next;
+    });
+  };
+
+  const handleToggleTurnTimer = () => {
+    if (!isHost) return;
+    setTurnTimerEnabled((prev) => {
+      const next = !prev;
+      turnTimerRef.current = next;
+      clientRef.current?.broadcastLobby(lobbyPlayersRef.current, bonusZeroSevenRef.current, next);
       return next;
     });
   };
@@ -813,7 +870,12 @@ export default function App() {
   const handleStartGame = () => {
     if (!isHost || !roomCode || lobbyPlayers.length < 2) return;
     clientRef.current?.setRoomInGame(true);
-    const initial = createInitialGameState(roomCode, lobbyPlayers, bonusZeroSevenEnabled);
+    const initial = createInitialGameState(
+      roomCode,
+      lobbyPlayers,
+      bonusZeroSevenEnabled,
+      turnTimerEnabled
+    );
     gameStateRef.current = initial;
     setGameState(initial);
     clientRef.current?.broadcastGameStart(initial);
@@ -829,7 +891,12 @@ export default function App() {
       isBot: p.isBot,
       transport: p.transport,
     }));
-    const nextMatch = createInitialGameState(roomCode, roster, gameState.bonusZeroSevenEnabled);
+    const nextMatch = createInitialGameState(
+      roomCode,
+      roster,
+      gameState.bonusZeroSevenEnabled,
+      gameState.turnTimerEnabled
+    );
     commitHostState(nextMatch);
   };
 
@@ -884,6 +951,8 @@ export default function App() {
       lobbyPlayers={lobbyPlayers}
       bonusZeroSevenEnabled={bonusZeroSevenEnabled}
       onToggleBonusZeroSeven={handleToggleBonusZeroSeven}
+      turnTimerEnabled={turnTimerEnabled}
+      onToggleTurnTimer={handleToggleTurnTimer}
       connectionStatus={connectionStatus}
       isCreatingRoom={isCreatingRoom}
       isJoining={isJoining}

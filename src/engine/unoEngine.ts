@@ -348,7 +348,8 @@ function checkKnockoutsAndSurvivor(
 export function createInitialGameState(
   roomCode: string,
   lobbyPlayers: LobbyPlayer[],
-  bonusZeroSevenEnabled = true
+  bonusZeroSevenEnabled = true,
+  turnTimerEnabled = false
 ): GameState {
   const deck = createNoMercyDeck();
 
@@ -387,6 +388,7 @@ export function createInitialGameState(
     phase: 'PLAYING',
     roomCode,
     bonusZeroSevenEnabled,
+    turnTimerEnabled,
     players,
     drawPile: deck,
     discardPile: [starterCard],
@@ -402,6 +404,7 @@ export function createInitialGameState(
     winReason: null,
     alert: makeAlert(`Match started! ${players[0]?.name ?? 'Player 1'} goes first.`, 'info', 1),
     turnNonce: 1,
+    turnId: 1,
   };
 }
 
@@ -491,8 +494,10 @@ export function applyCatchUno(state: GameState, catcherId: string): GameState {
 
   // If the caught player got knocked out while it was their turn, advance turn
   let nextPlayerIdx = state.currentPlayerIndex;
+  let nextTurnId = state.turnId;
   if (!isPlayerActive(koCheck.players[nextPlayerIdx])) {
     nextPlayerIdx = getNextActiveIndex(koCheck.players, nextPlayerIdx, state.direction, 1);
+    nextTurnId = state.turnId + 1;
   }
 
   const koNote =
@@ -508,6 +513,7 @@ export function applyCatchUno(state: GameState, catcherId: string): GameState {
     currentPlayerIndex: nextPlayerIdx,
     caughtTargetId: null,
     turnNonce: nextNonce,
+    turnId: nextTurnId,
     alert: makeAlert(`CAUGHT! ${target.name} forgot UNO and drew +5 cards!${koNote}`, 'caught', nextNonce),
   };
 }
@@ -579,6 +585,7 @@ export function applyDrawCard(state: GameState, playerId: string): GameState {
       hasDrawnThisTurn: false,
       caughtTargetId: koCheck.caughtTargetId,
       turnNonce: nextNonce,
+      turnId: state.turnId + 1,
       alert: makeAlert(`${current.name} drew +${penalty} cards.${koNote}`, koNote ? 'knockout' : 'info', nextNonce),
     };
   }
@@ -670,6 +677,7 @@ export function applyDrawCard(state: GameState, playerId: string): GameState {
       hasDrawnThisTurn: false,
       caughtTargetId: koCheck.caughtTargetId,
       turnNonce: nextNonce,
+      turnId: state.turnId + 1,
       alert: makeAlert(
         `${current.name} drew ${drawnCount} cards, hit 25+, and was knocked out!`,
         'knockout',
@@ -713,6 +721,7 @@ export function applyPassTurn(state: GameState, playerId: string): GameState {
     currentPlayerIndex: nextIdx,
     hasDrawnThisTurn: false,
     turnNonce: nextNonce,
+    turnId: state.turnId + 1,
     alert: makeAlert(`${current.name} passed to ${state.players[nextIdx].name}.`, 'info', nextNonce),
   };
 }
@@ -805,6 +814,7 @@ export function applyRoulettePickColor(
     hasDrawnThisTurn: false,
     caughtTargetId: koCheck.caughtTargetId,
     turnNonce: nextNonce,
+    turnId: state.turnId + 1,
     alert: makeAlert(
       `Color Roulette (${chosenColor.toUpperCase()}): ${victim.name} took ${flipped.length} cards & lost turn!${koNote}`,
       koNote ? 'knockout' : 'info',
@@ -1063,6 +1073,7 @@ export function applyPlayCard(
       awaitingRoulettePlayerId,
       caughtTargetId: nextCaughtTargetId,
       turnNonce: nextNonce,
+      turnId: state.turnId + 1,
       alert: makeAlert(note, 'info', nextNonce),
     },
   };
@@ -1244,8 +1255,99 @@ export function applyPlayCombo(
       hasDrawnThisTurn: false,
       caughtTargetId: nextCaughtTargetId,
       turnNonce: nextNonce,
+      turnId: state.turnId + 1,
       alert: makeAlert(note, 'info', nextNonce),
     },
+  };
+}
+
+export function applyTurnTimeout(state: GameState, expectedTurnId?: number): GameState {
+  if (state.phase !== 'PLAYING' || !state.turnTimerEnabled) return state;
+  if (expectedTurnId !== undefined && state.turnId !== expectedTurnId) return state;
+
+  const currentIdx = state.currentPlayerIndex;
+  const current = state.players[currentIdx];
+  if (!current || !isPlayerActive(current)) return state;
+
+  const nextNonce = state.turnNonce + 1;
+  const nextTurnId = state.turnId + 1;
+  const skipMessage = `⏱️ ${current.name} skipped — did not play a card within 10 seconds!`;
+
+  if (state.pendingDrawCount > 0) {
+    const penalty = state.pendingDrawCount;
+    const { drawn, drawPile, discardPile } = drawNCards(state.drawPile, state.discardPile, penalty);
+
+    const rawPlayers = state.players.map((p, i) =>
+      i === currentIdx ? { ...p, hand: [...p.hand, ...drawn], calledUno: false } : p
+    );
+
+    const nextCaught = state.caughtTargetId === current.id ? null : state.caughtTargetId;
+    const koCheck = checkKnockoutsAndSurvivor(rawPlayers, drawPile, nextCaught);
+
+    if (koCheck.survivorWinner) {
+      const winner = koCheck.survivorWinner;
+      return {
+        ...state,
+        phase: 'GAME_OVER',
+        players: koCheck.players.map((p) =>
+          p.id === winner.id ? { ...p, finished: true, finishRank: 1 } : p
+        ),
+        drawPile: koCheck.drawPile,
+        discardPile,
+        pendingDrawCount: 0,
+        pendingDrawMinValue: 0,
+        hasDrawnThisTurn: false,
+        awaitingRoulettePlayerId: null,
+        caughtTargetId: null,
+        winnerId: winner.id,
+        winReason: `${winner.name} is the last survivor!`,
+        turnNonce: nextNonce,
+        turnId: nextTurnId,
+        alert: makeAlert(
+          `${skipMessage} (${current.name} drew +${penalty} & hit 25+ cards — ${winner.name} wins!)`,
+          'win',
+          nextNonce
+        ),
+      };
+    }
+
+    const nextIdx = getNextActiveIndex(koCheck.players, currentIdx, state.direction, 1);
+    const koNote =
+      koCheck.knockedOutNames.length > 0
+        ? ` (${koCheck.knockedOutNames[0]} drew +${penalty}, hit 25+, and is OUT!)`
+        : ` (Drew +${penalty} stack penalty)`;
+
+    return {
+      ...state,
+      players: koCheck.players,
+      drawPile: koCheck.drawPile,
+      discardPile,
+      currentPlayerIndex: nextIdx,
+      pendingDrawCount: 0,
+      pendingDrawMinValue: 0,
+      hasDrawnThisTurn: false,
+      awaitingRoulettePlayerId: null,
+      caughtTargetId: koCheck.caughtTargetId,
+      turnNonce: nextNonce,
+      turnId: nextTurnId,
+      alert: makeAlert(`${skipMessage}${koNote}`, 'timeout', nextNonce),
+    };
+  }
+
+  const updatedPlayers = state.players.map((p, i) =>
+    i === currentIdx ? { ...p, calledUno: false } : p
+  );
+  const nextIdx = getNextActiveIndex(updatedPlayers, currentIdx, state.direction, 1);
+
+  return {
+    ...state,
+    players: updatedPlayers,
+    currentPlayerIndex: nextIdx,
+    hasDrawnThisTurn: false,
+    awaitingRoulettePlayerId: null,
+    turnNonce: nextNonce,
+    turnId: nextTurnId,
+    alert: makeAlert(skipMessage, 'timeout', nextNonce),
   };
 }
 

@@ -119,6 +119,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [comboHighlightIds, setComboHighlightIds] = useState<string[]>([]);
   const [comboToast, setComboToast] = useState<string | null>(null);
   const [tapWarning, setTapWarning] = useState<string | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number>(10);
   const comboTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -162,6 +163,35 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const isMyRoulette =
     state.phase === 'PLAYING' && state.awaitingRoulettePlayerId === myId;
+
+  // Automatically close any open Wild Color Picker / Swap modals when turn ends or game leaves PLAYING
+  useEffect(() => {
+    if (!isMyTurn || state.phase !== 'PLAYING') {
+      setPendingWildCard(null);
+      setPendingSwapCard(null);
+      setPendingComboCards(null);
+      setComboHighlightIds([]);
+      if (comboTimerRef.current !== null) {
+        window.clearTimeout(comboTimerRef.current);
+        comboTimerRef.current = null;
+      }
+    }
+  }, [isMyTurn, state.phase, state.turnId]);
+
+  // 10-second visual turn countdown (only when Turn Timer is ON)
+  useEffect(() => {
+    if (!state.turnTimerEnabled || state.phase !== 'PLAYING') {
+      setSecondsLeft(10);
+      return;
+    }
+    const deadline = Date.now() + 10000;
+    setSecondsLeft(10);
+    const interval = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setSecondsLeft(Math.min(10, remaining));
+    }, 200);
+    return () => window.clearInterval(interval);
+  }, [state.turnTimerEnabled, state.phase, state.turnId]);
 
   const activeOpponents = useMemo(
     () => state.players.filter((p) => p.id !== myId && !p.finished && !p.eliminated),
@@ -358,6 +388,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const displayMessage = localError || comboToast || tapWarning || state.alert?.text || '';
   const isCaughtBanner = !localError && !comboToast && !tapWarning && state.alert?.kind === 'caught';
   const isKnockoutBanner = !localError && !comboToast && !tapWarning && state.alert?.kind === 'knockout';
+  const isTimeoutBanner = !localError && !comboToast && !tapWarning && state.alert?.kind === 'timeout';
   const isComboBanner = Boolean(comboToast);
 
   const winnerPlayer = state.players.find((p) => p.id === state.winnerId);
@@ -461,6 +492,20 @@ export const GameTable: React.FC<GameTableProps> = ({
             <span>Active: {activeColorMeta.label}</span>
             <span className="text-white/30" aria-hidden="true">·</span>
             <span>{isMyTurn ? 'Your Turn' : `${currentPlayer?.name ?? ''}'s Turn`}</span>
+            {state.turnTimerEnabled && state.phase === 'PLAYING' && (
+              <span
+                aria-label={`${secondsLeft} seconds remaining`}
+                className={`font-mono font-extrabold text-[11px] px-2 py-0.5 rounded-full border tabular-nums transition-colors ${
+                  secondsLeft <= 2
+                    ? 'bg-[#E52521] border-red-300 text-white animate-pulse'
+                    : secondsLeft <= 3
+                    ? 'bg-[#F59E0B] border-amber-300 text-[#0B0E14] animate-pulse'
+                    : 'bg-[#151A24] border-white/[0.15] text-slate-100'
+                }`}
+              >
+                {secondsLeft}s
+              </span>
+            )}
             {state.pendingDrawCount > 0 && (
               <>
                 <span className="text-white/30" aria-hidden="true">·</span>
@@ -477,6 +522,8 @@ export const GameTable: React.FC<GameTableProps> = ({
               className={`w-full px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition-colors ${
                 isCaughtBanner || isKnockoutBanner
                   ? 'bg-[#E52521] border-red-300 text-white'
+                  : isTimeoutBanner
+                  ? 'bg-amber-950/95 border-[#F59E0B] text-amber-100 font-bold'
                   : isComboBanner
                   ? 'bg-[#F59E0B] border-amber-300 text-[#0B0E14] font-extrabold'
                   : localError || tapWarning

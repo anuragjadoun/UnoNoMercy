@@ -53,13 +53,14 @@ export type GamePhase = 'LOBBY' | 'PLAYING' | 'GAME_OVER';
 export interface GameAlert {
   id: number;
   text: string;
-  kind: 'info' | 'caught' | 'uno' | 'win' | 'knockout' | 'error';
+  kind: 'info' | 'caught' | 'uno' | 'win' | 'knockout' | 'error' | 'timeout';
 }
 
 export interface GameState {
   phase: GamePhase;
   roomCode: string;
   bonusZeroSevenEnabled: boolean;
+  turnTimerEnabled: boolean;
   players: PlayerState[];
   drawPile: UnoCard[];
   discardPile: UnoCard[];
@@ -75,6 +76,7 @@ export interface GameState {
   winReason: string | null;
   alert: GameAlert | null;
   turnNonce: number;
+  turnId: number;
 }
 
 export interface PublicRoomSummary {
